@@ -63,7 +63,14 @@ export function configFromEnv(
     throw new Error("MOORING_APP_URL must be an http(s) URL");
   }
 
-  const guard = loadGuardConfig(cwd, env);
+  // A JSON parse error may span several lines; the message here is one.
+  let caps: GuardCaps;
+  try {
+    const guard = loadGuardConfig(cwd, env);
+    caps = parseGuardConfig({ ...guard, dailyCap: guard.dailyCap ?? DEFAULT_DAILY_CAP });
+  } catch (err) {
+    throw new Error((err instanceof Error ? err.message : String(err)).replace(/\s*\n[\s\S]*/, ""));
+  }
   return {
     card,
     agentSecret,
@@ -71,7 +78,7 @@ export function configFromEnv(
     rpcUrl,
     appUrl,
     stateDir: read("MOORING_HOME") ?? path.join(home, ".mooring"),
-    caps: parseGuardConfig({ ...guard, dailyCap: guard.dailyCap ?? DEFAULT_DAILY_CAP }),
+    caps,
     reportDenials: read("MOORING_REPORT_DENIALS") !== "0",
     allowPubnet,
   };

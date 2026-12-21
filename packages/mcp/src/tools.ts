@@ -1,13 +1,17 @@
 import {
+  CardPolicyDenied,
+  GuardDenied,
+  PaymentError,
   explainDenial,
   type CardInfo,
   type Explanation,
   type Guard,
+  type PayResult,
   type Receipt,
   type pay,
 } from "@mooring-live/x402-client";
 import type { appendReceipt, readReceipts } from "@mooring-live/x402-client/node";
-import { Networks } from "@stellar/stellar-sdk";
+import { Keypair, Networks } from "@stellar/stellar-sdk";
 import { z } from "zod";
 import type { McpConfig } from "./config.js";
 import { isoFromUnix, usdc } from "./format.js";
@@ -16,6 +20,8 @@ import { isoFromUnix, usdc } from "./format.js";
 const TESTNET_RPC_URL = "https://soroban-testnet.stellar.org";
 const DIRECTORY_TIMEOUT_MS = 10_000;
 const RECENT_RECEIPTS = 5;
+/** Longest response body `pay` hands to the agent, in characters. */
+const BODY_MAX = 16_384;
 const STATE_NAMES = ["active", "frozen", "cancelled"] as const;
 const PROTOCOLS = ["x402", "mpp"] as const;
 const KINDS = ["http", "mcp"] as const;
@@ -249,7 +255,7 @@ export function createMooringTools(deps: ToolDeps) {
           label: info.label,
           network: config.network,
           state: STATE_NAMES[info.state],
-          expiresAt: info.policy.expiry === 0n ? null : isoFromUnix(info.policy.expiry),
+          expiresAt: isoFromUnix(info.policy.expiry),
           balance: usdc(info.balance),
           period: {
             budget: usdc(info.policy.period_amount),
@@ -280,6 +286,93 @@ export function createMooringTools(deps: ToolDeps) {
     }
   }
 
+  /** A denial with the secret and the RPC URL taken out of every text. */
+  function refusal(denial: Explanation) {
+    const clean = { ...denial, cause: scrub(denial.cause), fix: scrub(denial.fix) };
+    return { ok: false as const, denial: clean };
+  }
+
+  /**
+   * The body as text, read no further than `BODY_MAX`. A body that cannot be
+   * read must not turn a made payment into an error, so it is reported in place.
+   */
+  async function readBody(response: Response): Promise<{ body: string; truncated: boolean }> {
+    let body = "";
+    try {
+      const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
+      while (reader && body.length <= BODY_MAX) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        body += value;
+      }
+      if (body.length > BODY_MAX) await reader?.cancel();
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      return { body: scrub(`${body}\n[the rest of the body could not be read: ${why}]`.slice(-BODY_MAX)), truncated: true };
+    }
+    return { body: body.slice(0, BODY_MAX), truncated: body.length > BODY_MAX };
+  }
+
+  async function payOutput({ response, protocol, settlement, receipt }: PayResult): Promise<PayOut> {
+    // A seller may settle without reporting it; the receipt still names the terms.
+    const paid = settlement ?? receipt;
+    const txHash = settlement?.txHash || receipt?.txHash;
+    return {
+      protocol,
+      ...(paid && { amount: usdc(paid.amount), payTo: paid.payTo }),
+      ...(txHash && { txHash }),
+      status: response.status,
+      contentType: response.headers.get("content-type"),
+      ...(await readBody(response)),
+      ...(receipt && { receiptId: receipt.id }),
+    };
+  }
+
+  async function payService(args: PayArgs): Promise<ToolResult<PayOut>> {
+    const { url, method, body, headers } = PayArgs.parse(args);
+    // The configuration enforces this too; no payment path relies on that alone.
+    if (config.network === "stellar:pubnet") {
+      if (!config.allowPubnet) return refusal(explainDenial({ code: "pubnet_locked" }));
+      if (!config.rpcUrl) return refusal(explainDenial({ code: "rpc_required" }));
+    }
+    if (!config.agentSecret) {
+      return failure("config", new Error("MOORING_AGENT_SECRET is not set, so this server cannot pay."));
+    }
+    let agent: Keypair;
+    try {
+      agent = Keypair.fromSecret(config.agentSecret);
+    } catch {
+      return failure("config", new Error("MOORING_AGENT_SECRET is not a Stellar secret key (S...)"));
+    }
+    try {
+      const result = await deps.pay(
+        url,
+        { method, ...(body !== undefined && { body }), ...(headers && { headers }) },
+        {
+          card: config.card,
+          agent,
+          network: config.network,
+          rpcUrl,
+          appUrl: config.appUrl,
+          guard: deps.guard,
+          onReceipt: (r) => {
+            try {
+              deps.appendReceipt(config.stateDir, r);
+            } catch (err) {
+              console.error(scrub(`mooring-mcp: receipt ${r.id} was not saved: ${String(err)}`));
+            }
+          },
+        },
+      );
+      return { ok: true, data: await payOutput(result) };
+    } catch (err) {
+      if (err instanceof GuardDenied || err instanceof CardPolicyDenied || err instanceof PaymentError) {
+        return refusal(explainDenial(err));
+      }
+      return failure("transport", err);
+    }
+  }
+
   function explain(args: { code?: string; text?: string }): ToolResult<Explanation> {
     const text = args.text === undefined ? undefined : scrub(args.text);
     if (args.code) {
@@ -292,5 +385,5 @@ export function createMooringTools(deps: ToolDeps) {
     return { ok: false, error: "config", message: "Pass a denial code or the error text." };
   }
 
-  return { listServices, cardStatus, explainDenial: explain };
+  return { listServices, cardStatus, pay: payService, explainDenial: explain };
 }

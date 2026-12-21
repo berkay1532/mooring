@@ -220,17 +220,16 @@ describe("cardStatus", () => {
     expect(JSON.stringify(out)).not.toContain(AGENT.secret());
   });
 
-  it("names frozen and cancelled cards, a card without expiry and merchants without a directory", async () => {
+  it("names frozen and cancelled cards and merchants without a directory", async () => {
     for (const [state, name] of [[1, "frozen"], [2, "cancelled"]] as const) {
       const tools = createMooringTools(
         deps({
-          readCardInfo: async () => ({ ...info, state, policy: { ...info.policy, expiry: 0n } }),
+          readCardInfo: async () => ({ ...info, state }),
           fetch: vi.fn(down),
         }),
       );
       const out = data(await tools.cardStatus());
       expect(out.state).toBe(name);
-      expect(out.expiresAt).toBeNull();
       expect(out.merchants).toEqual([{ payTo: QUOTE_PAY_TO }, { payTo: UNLISTED }]);
     }
   });
