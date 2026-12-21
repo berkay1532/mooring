@@ -142,7 +142,8 @@ succeeds. The CLI prints the same link on an `Allow it: <link>` line.
 `explainDenial(input)` turns any refusal into one structure:
 `{ code, stage?, title, cause, fix, fixUrl?, retry }`. `input` is a thrown error
 (`CardPolicyDenied`, `GuardDenied`, `PaymentError`) or a `{ code, card?, merchant?, appUrl?, detail? }`
-object. `retry` is `never`, `after_owner_action`, `later` or `now`; `fixUrl` is the allow link for
+object. An `Error` that carries only the text of one of those messages (a line copied from the CLI) is
+recognised too. `retry` is `never`, `after_owner_action`, `later` or `now`; `fixUrl` is the allow link for
 `not_allowlisted` when the card and the service URL are known. A failure it does not recognise comes
 back as `unknown`. The CLI's `Refused:` output and the [MCP server](mcp.md) both use it.
 
@@ -287,7 +288,7 @@ AGENT_SECRET=S… mooring pay http://localhost:3001/weather --card C…
 ```
 
 ```
-Refused: The merchant is not on the card's allowlist
+Refused: The merchant is not on the card's allowlist [not_allowlisted at precheck]
 This merchant is not on the card's allowlist.
 Next: Ask the card owner to allow this merchant.
 Allow it: https://app.mooring.live/allow?card=C…&url=http%3A%2F%2Flocalhost%3A3001%2Fweather

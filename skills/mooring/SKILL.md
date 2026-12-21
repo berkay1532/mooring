@@ -105,6 +105,10 @@ Install this skill (the `skills` CLI needs Node 22.20 or newer):
 
 ## Example
 
+This shows the refusal path: the entry is `allowed: false` on purpose. When no entry is `allowed: true`, or
+`allowed` is absent, call `pay` only on an entry the owner has allowed; otherwise stop and give the owner the
+`fixUrl`.
+
 ```text
 card_status {}                     → state "active", period.remaining "4.5", balance "10"
 list_services {"query":"quote"}    → url "https://api.mooring.live/quote", price "0.001", payable true, allowed false

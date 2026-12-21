@@ -45,13 +45,14 @@ Receipt: <id>
 happened, why and what to do next:
 
 ```
-Refused: The merchant is not on the card's allowlist
+Refused: The merchant is not on the card's allowlist [not_allowlisted at precheck]
 This merchant is not on the card's allowlist.
 Next: Ask the card owner to allow this merchant.
 Allow it: https://app.mooring.live/allow?card=C…&url=…
 ```
 
-(`Allow it:` appears only for an unlisted merchant.) A refusal by the card's policy exits with code
+(For a refusal by the card, `Refused:` ends in `[<reason> at <stage>]` for scripts. `Allow it:` appears only
+for an unlisted merchant.) A refusal by the card's policy exits with code
 **2**, so a script can tell a refused payment from a broken one. A refusal by the local guard happens
 before anything is signed; its `Refused:` block follows this first line:
 

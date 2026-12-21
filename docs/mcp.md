@@ -33,7 +33,7 @@ environment pair.
 
 Copy [`.mcp.json.example`](../.mcp.json.example) to `.mcp.json` in your project. It holds no values: Claude
 Code expands `${MOORING_CARD}` and `${MOORING_AGENT_SECRET}` from the environment it is started in, and
-`MOORING_NETWORK` falls back to `stellar:testnet`.
+`MOORING_NETWORK` falls back to `stellar:testnet`. Never commit a `.mcp.json` that holds real values.
 
 Other MCP hosts that start stdio servers can run `npx -y @mooring-live/mcp` with the variables below.
 
@@ -113,10 +113,11 @@ A refusal is an error result with `ok: false` and one of:
 - The server speaks stdio only. It opens no network port; run it on the machine of the agent that uses it.
 - The agent secret is read from the environment. It is not sent anywhere, and tool results and receipts do
   not include it. `pay` sends the URL, method, body and headers it is given to that URL, plus a signed payment
-  if the seller answers 402.
+  if the seller answers 402. Redirects are followed, so a 302 to another host that answers 402 is paid there
+  (the card's allowlist still gates `payTo`); the receipt names the original URL.
 - `claude mcp add --env` writes the values into Claude Code's configuration and your shell history. The
   `.mcp.json` form keeps them in your environment.
-- Local guard: 1 USDC per UTC day unless you set another cap. The guard and the stop switch apply before
+- Local guard: 1 USDC per UTC day unless you set another daily cap. The guard and the stop switch apply before
   anything is signed.
 - The state directory (`MOORING_HOME`, default `~/.mooring`) is shared with the
   [CLI](../packages/cli/README.md) and the [agent kit](../packages/create-mooring-agent/README.md), so
