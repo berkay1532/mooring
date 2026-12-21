@@ -1,6 +1,6 @@
 {
   "name": "create-mooring-agent",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Scaffold an agent that pays x402 and MPP services from a Mooring spending card on Stellar, within local caps, with a signed receipt ledger.",
   "license": "Apache-2.0",
   "repository": {
@@ -46,7 +46,7 @@
   "//": "No runtime dependencies: the scaffolder is plain node:fs / node:path. The devDependencies run the tests, which typecheck the template against the workspace client and run it against the in-process seller (apps/seller).",
   "devDependencies": {
     "@hono/node-server": "^2.1",
-    "@mooring-live/x402-client": "0.4.0",
+    "@mooring-live/x402-client": "0.5.0",
     "@stellar/stellar-sdk": "17.4.0",
     "@types/node": "^22.0.0",
     "@x402/core": "2.32.0",

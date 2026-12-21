@@ -1,0 +1,57 @@
+{
+  "name": "@mooring-live/mcp",
+  "version": "0.1.0",
+  "description": "MCP server for Mooring spending cards on Stellar: an AI agent lists paid services, reads its card and pays x402/MPP APIs within the card's on-chain policy.",
+  "private": false,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/berkay1532/mooring.git",
+    "directory": "packages/mcp"
+  },
+  "homepage": "https://mooring.live",
+  "bugs": {
+    "url": "https://github.com/berkay1532/mooring/issues"
+  },
+  "keywords": [
+    "stellar",
+    "soroban",
+    "x402",
+    "usdc",
+    "ai-agents",
+    "mcp",
+    "model-context-protocol"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "bin": {
+    "mooring-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "prepublishOnly": "npm run build",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.6.0",
+    "@mooring-live/x402-client": "0.5.0",
+    "@stellar/stellar-sdk": "17.4.0",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0",
+    "vitest": "^3.0.0"
+  }
+}

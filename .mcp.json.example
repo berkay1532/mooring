@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "mooring": {
+      "command": "npx",
+      "args": ["-y", "@mooring-live/mcp"],
+      "env": {
+        "MOORING_CARD": "${MOORING_CARD}",
+        "MOORING_AGENT_SECRET": "${MOORING_AGENT_SECRET}",
+        "MOORING_NETWORK": "${MOORING_NETWORK:-stellar:testnet}"
+      }
+    }
+  }
+}

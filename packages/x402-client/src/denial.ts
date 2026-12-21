@@ -137,6 +137,9 @@ export class CardPolicyDenied extends Error {
   readonly contractError?: number;
   readonly detail?: string;
   readonly merchant?: DeniedMerchant;
+  /** The card that was refused, and the app its allow link points at. */
+  readonly card?: string;
+  readonly appUrl?: string;
 
   constructor(
     reason: DenialReason,
@@ -155,6 +158,8 @@ export class CardPolicyDenied extends Error {
     this.contractError = opts.contractError;
     this.detail = opts.detail;
     this.merchant = opts.merchant;
+    this.card = opts.card;
+    this.appUrl = opts.appUrl;
   }
 }
 
