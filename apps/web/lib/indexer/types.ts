@@ -48,3 +48,65 @@ export const STATE_NAMES = ["active", "frozen", "cancelled"] as const;
 export function stateName(state: number): string {
   return STATE_NAMES[state] ?? `state_${state}`;
 }
+
+/** A payment row `applyEvents` actually inserted (the alert evaluator's input). */
+export interface NewPayment {
+  /** The stored id: the event id, suffixed `:out` / `:in` when both legs are known cards. */
+  eventId: string;
+  card: string;
+  direction: "out" | "in";
+  counterparty: string;
+  /** USDC base units. */
+  amount: bigint;
+  ledger: number;
+  txHash: string | null;
+  ts: Date;
+}
+
+/** A denied receipt an agent reported. Owner-only data. */
+export interface Denial {
+  /** The receipt id. */
+  id: string;
+  card: string;
+  ts: Date;
+  payTo: string;
+  url: string | null;
+  /** USDC base units. */
+  amount: bigint;
+  reason: string;
+  agent: string;
+  /** Set by the database; absent on a denial that is about to be stored. */
+  receivedAt?: Date;
+}
+
+export interface AlertSettings {
+  card: string;
+  owner: string;
+  email: string | null;
+  emailVerifiedAt: Date | null;
+  webhookUrl: string | null;
+  /** HMAC key for webhook signatures. Never log it. */
+  webhookSecret: string | null;
+  /** USDC base units. */
+  thresholdAmount: bigint | null;
+  /** USDC base units. */
+  lowBalance: bigint | null;
+  onDenial: boolean;
+  onBudget80: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type AlertChannel = "email" | "webhook";
+export type AlertStatus = "sent" | "failed" | "skipped";
+
+export interface AlertLogRow {
+  id: number;
+  card: string;
+  kind: string;
+  dedupeKey: string;
+  channel: AlertChannel;
+  status: AlertStatus;
+  detail: string | null;
+  createdAt: Date;
+}

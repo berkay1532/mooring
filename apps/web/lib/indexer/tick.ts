@@ -130,7 +130,7 @@ export async function tick(deps: TickDeps, opts: TickOptions = {}): Promise<Tick
       const events = page.events.map(fromRpcEvent).filter((e): e is IndexedEvent => e !== null);
       events.sort((a, b) => a.ledger - b.ledger || a.eventId.localeCompare(b.eventId));
       result.events += events.length;
-      result.written += await applyEvents(deps.sql, events, known, deps.factory, { readLabel: deps.readLabel });
+      result.written += (await applyEvents(deps.sql, events, known, deps.factory, { readLabel: deps.readLabel })).written;
       result.lastLedger = end - 1;
       await setCursor(deps.sql, { cursor: page.cursor ?? null, lastLedger: end - 1 });
       pos = end;

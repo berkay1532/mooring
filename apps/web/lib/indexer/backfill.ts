@@ -112,7 +112,7 @@ export async function backfillCard(card: string, deps: BackfillDeps): Promise<Ba
       const hashOf = new Map(resolved.map((r) => [r.eventId, r.txHash]));
       for (const e of events) e.txHash = hashOf.get(e.eventId) ?? null;
       result.events += events.length;
-      result.written += await applyEvents(d.sql, events, known, d.factory);
+      result.written += (await applyEvents(d.sql, events, known, d.factory)).written;
       await setTxHashes(d.sql, resolved);
       result.hashesResolved += resolved.length;
       result.unresolved += unresolved;
