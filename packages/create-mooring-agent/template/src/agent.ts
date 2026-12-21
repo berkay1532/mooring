@@ -18,7 +18,7 @@ import { explorerUrl, fail, readEnv, required, rpcUrlFor } from "./config.js";
 
 const card = required("MOORING_CARD");
 const service = required("MOORING_SERVICE");
-const { network, rpcUrl, passphrase } = readEnv();
+const { network, rpcUrl, passphrase, reportDenials } = readEnv();
 
 let agent: Keypair;
 try {
@@ -44,6 +44,8 @@ try {
     network,
     rpcUrl,
     guard,
+    // A denied payment's signed receipt goes to the app so the card owner can be alerted.
+    report: reportDenials ? {} : false,
     onReceipt: (r) => appendReceipt(stateDir, r),
   });
 

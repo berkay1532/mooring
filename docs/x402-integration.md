@@ -487,6 +487,28 @@ mooring receipts export --json --since 2026-11-01T00:00:00Z --card C…
 mooring receipts verify           # verified <n> receipts, or: bad signature: <id> (exit 1)
 ```
 
+### Denial reports
+
+`pay()` takes `report?: { url?, fetch?, onError? } | false`, off by default. When set, the signed
+receipt of each denied payment is POSTed to `<report.url | appUrl | https://app.mooring.live>/api/cards/<card>/denials`
+with `content-type: application/json` and a 3 s timeout. The request is not awaited; a failure goes
+to `onError` or is ignored, and `pay()` rejects with the same error either way. The CLI
+(`--no-report` to opt out), the agent kit and the MCP server turn it on unless
+`MOORING_REPORT_DENIALS=0`.
+
+#### What a denial report contains
+
+When a payment is denied (by the card's policy or by a local guard cap or stop switch), its signed
+receipt is sent to the Mooring app so the card owner can be alerted. The report is that receipt:
+
+- the card and the agent's address (public key), with the agent key's signature over the receipt
+- the merchant (`payTo`), the asset, the amount in USDC base units, the network and the protocol
+- the seller URL without its query string or fragment, when the request had an http(s) URL
+- the reason and the timestamp, with the receipt's id, version and `denied` status
+
+It never contains the request body or headers, or any secret key. Settled and failed payments are
+not reported.
+
 ## Known limits
 
 - **The pre-check is advisory, not authoritative.** It is a local mirror of the policy, evaluated

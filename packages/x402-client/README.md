@@ -190,6 +190,31 @@ try {
   `$MOORING_HOME` when set (e.g. `onReceipt: (r) => appendReceipt(defaultStateDir(), r)`).
 - A payment whose outcome is `unconfirmed` **counts as spent** in the guard until you reconcile it.
 
+### Denial reports
+
+`pay()` sends nothing to Mooring unless you pass `report`. With it, the signed receipt of each
+denied payment is POSTed to `<app>/api/cards/<card>/denials` with a 3 s timeout. The request is not
+awaited and never changes the outcome of `pay()`.
+
+```ts
+await pay(url, undefined, { card, agent, network: "stellar:testnet", report: {} });
+// report: { url?, fetch?, onError? } — url defaults to appUrl, else https://app.mooring.live
+```
+
+#### What a denial report contains
+
+When a payment is denied (by the card's policy or by a local guard cap or stop switch), its signed
+receipt is sent to the Mooring app so the card owner can be alerted. The report is that receipt:
+
+- the card and the agent's address (public key), with the agent key's signature over the receipt
+- the merchant (`payTo`), the asset, the amount in USDC base units, the network and the protocol
+- the seller URL without its query string or fragment, when the request had an http(s) URL
+- the reason and the timestamp, with the receipt's id, version and `denied` status
+
+It never contains the request body or headers, or any secret key. Settled and failed payments are
+not reported. Leave `report` out, or pass `false`, to send nothing. The CLI, the agent kit and the MCP server
+turn it on unless `MOORING_REPORT_DENIALS=0`.
+
 The main entry is browser-safe. The `@mooring-live/x402-client/node` subpath (`fileGuard`, the
 ledger, config loading) uses the filesystem and is **Node-only**.
 

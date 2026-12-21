@@ -96,6 +96,25 @@ describe("mooring pay", () => {
     expect(process.exitCode).toBeUndefined();
   });
 
+  it.each([
+    ["by default", [], {}, true],
+    ["with MOORING_REPORT_DENIALS=1", [], { MOORING_REPORT_DENIALS: "1" }, true],
+    ["with --no-report", ["--no-report"], {}, false],
+    ["with MOORING_REPORT_DENIALS=0", [], { MOORING_REPORT_DENIALS: "0" }, false],
+  ])("mooring pay %s sets the denial report", async (_name, flags, env, on) => {
+    const pay = vi.fn(async (_url: string, _init: unknown, _opts: PayOptions) => ({
+      response: new Response("free"),
+      protocol: "none",
+      settlement: null,
+      receipt: null,
+    }));
+    const deps = payDeps([], pay, { env: { AGENT_SECRET: SECRET, ...env } });
+    await buildProgram(deps).parseAsync(["node", "mooring", "pay", "http://x/weather", "--card", CARD, ...flags]);
+    const report = pay.mock.calls[0]![2].report;
+    if (on) expect(report).toBeTruthy();
+    else expect(report).toBe(false);
+  });
+
   it("mooring pay with --daily-cap 0.0005 is refused before signing with exit 2 and a denied receipt", async () => {
     const out: string[] = [];
     process.exitCode = undefined;

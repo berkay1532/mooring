@@ -398,6 +398,7 @@ export function createMooringTools(deps: ToolDeps) {
           rpcUrl,
           appUrl: config.appUrl,
           guard: deps.guard,
+          report: config.reportDenials ? { url: config.appUrl } : false,
           onReceipt: (r) => {
             try {
               deps.appendReceipt(config.stateDir, r);

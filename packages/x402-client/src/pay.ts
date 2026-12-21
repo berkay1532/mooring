@@ -20,6 +20,19 @@ import { detectProtocol, selectChargeChallenge } from "./mpp/detect.js";
 import type { ChargeRequest } from "./mpp/schema.js";
 import { receiptId, signReceipt, type Receipt } from "./receipts.js";
 
+/** Where `pay()` sends the receipts of denied payments, so the card owner can be alerted. */
+export interface ReportOptions {
+  /** The app that takes the reports (default: `appUrl`, else the hosted Mooring app). */
+  url?: string;
+  /** The transport for the report (default `globalThis.fetch`, not the payment's `fetch`). */
+  fetch?: typeof globalThis.fetch;
+  /** Told when a report was not accepted; without it the failure is ignored. */
+  onError?: (e: unknown) => void;
+}
+
+/** How long a denial report may take. */
+const REPORT_TIMEOUT_MS = 3_000;
+
 export interface PayOptions extends MooringClientOptions {
   /** The transport (default `globalThis.fetch`). */
   fetch?: typeof globalThis.fetch;
@@ -37,6 +50,13 @@ export interface PayOptions extends MooringClientOptions {
    * A throwing callback does not change the payment's outcome.
    */
   onReceipt?: (r: Receipt) => void;
+  /**
+   * Opt-in: POSTs the signed receipt of every denied payment to
+   * `<app>/api/cards/<card>/denials`. Settled and failed payments are never
+   * sent. The report is not awaited and cannot change the payment's outcome.
+   * Off by default.
+   */
+  report?: ReportOptions | false;
 }
 
 export interface PayResult {
@@ -129,6 +149,8 @@ export async function payRequest(
       },
       opts.agent,
     );
+    // Not awaited: the denial is thrown without waiting for the app.
+    if (status === "denied" && opts.report) void reportDenial(signed, opts.report, opts.appUrl);
     try {
       opts.onReceipt?.(signed);
     } catch {
@@ -222,6 +244,29 @@ export async function payRequest(
           : String(err);
     receipt(status, reason ? { reason } : {});
     throw err;
+  }
+}
+
+/** Sends a denied receipt to the app. Never rejects. */
+async function reportDenial(receipt: Receipt, report: ReportOptions, appUrl: string | undefined): Promise<void> {
+  try {
+    const send = report.fetch ?? globalThis.fetch;
+    const base = (report.url ?? appUrl ?? DEFAULT_APP_URL).replace(/\/+$/, "");
+    const response = await send(`${base}/api/cards/${receipt.card}/denials`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(receipt),
+      signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
+    });
+    // Unread, the body would hold its connection open.
+    await response.body?.cancel();
+    if (!response.ok) throw new Error(`denial report answered ${response.status}`);
+  } catch (err) {
+    try {
+      report.onError?.(err);
+    } catch {
+      /* the error sink's failure is not the payment's */
+    }
   }
 }
 

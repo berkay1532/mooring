@@ -76,6 +76,15 @@ describe("pay", () => {
     expect(opts.guard).toBe(d.guard);
   });
 
+  it.each([
+    [true, { url: "https://app.example.com" }],
+    [false, false],
+  ])("with reportDenials %s hands the client report %j", async (reportDenials, report) => {
+    const pay = paying(() => settled());
+    await run({ pay, config: { ...config, reportDenials } });
+    expect(pay.mock.calls[0]![2].report).toEqual(report);
+  });
+
   it("reports a free response without settlement fields", async () => {
     const pay = paying(() => ({ response: new Response("hi"), protocol: "none", settlement: null, receipt: null }));
     const { result, d } = await run({ pay });
