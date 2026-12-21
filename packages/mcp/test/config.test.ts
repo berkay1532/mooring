@@ -78,7 +78,7 @@ describe("configFromEnv", () => {
   it("keeps the error for a broken mooring.guard.json on one line", () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "mooring-mcp-"));
     try {
-      writeFileSync(path.join(dir, "mooring.guard.json"), '{\n  "dailyCap": "1",\n  oops\n}\n');
+      writeFileSync(path.join(dir, "mooring.guard.json"), '{\n  "dailyCap": oops\n}\n');
       let message = "";
       try {
         configFromEnv(base, HOME, dir);

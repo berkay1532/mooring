@@ -1,4 +1,4 @@
-import { execSync, spawnSync } from "node:child_process";
+import { execSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -41,16 +41,12 @@ beforeAll(async () => {
   });
   transport.stderr!.on("data", (chunk) => (stderr += chunk));
   client = new Client({ name: "test", version: "0.0.0" });
-  // A line on stdout that is not protocol surfaces here.
-  client.onerror = (err) => {
-    throw err;
-  };
   await client.connect(transport);
 }, 120_000);
 
 afterAll(async () => {
   await client?.close();
-  await new Promise((resolve) => fixture?.close(resolve));
+  if (fixture) await new Promise((resolve) => fixture.close(resolve));
   if (home) rmSync(home, { recursive: true, force: true });
 });
 
@@ -76,6 +72,38 @@ describe("mooring-mcp over stdio", () => {
     expect(result.structuredContent).toMatchObject({ ok: false, error: "config" });
     expect(stderr).toBe("");
   });
+
+  // The SDK client skips lines that are not JSON, so this reads the raw stream.
+  it("writes nothing but JSON-RPC to stdout", async () => {
+    const server = spawn(process.execPath, [bin], { env, cwd: home, stdio: ["pipe", "pipe", "ignore"] });
+    const send = (message: object) => server.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    let stdout = "";
+    const answered = new Promise<void>((resolve, reject) => {
+      server.stdout.on("data", (chunk) => {
+        stdout += chunk;
+        if (/"id":2[,}].*\n|\n.*"id":2[,}]/.test(stdout) && stdout.endsWith("\n")) resolve();
+      });
+      server.on("exit", (code) => reject(new Error(`server exited with ${code}`)));
+    });
+    try {
+      send({
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "raw", version: "0.0.0" } },
+      });
+      send({ method: "notifications/initialized" });
+      send({ id: 2, method: "tools/call", params: { name: "list_services", arguments: {} } });
+      await answered;
+    } finally {
+      server.kill();
+    }
+    const messages = stdout
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line) as { jsonrpc?: string; id?: number });
+    for (const message of messages) expect(message).toMatchObject({ jsonrpc: "2.0" });
+    expect(messages.map((m) => m.id)).toEqual(expect.arrayContaining([1, 2]));
+  }, 20_000);
 
   it("exits 1 on a bad configuration, with nothing on stdout", () => {
     const run = spawnSync(process.execPath, [bin], {

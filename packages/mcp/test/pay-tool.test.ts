@@ -106,6 +106,44 @@ describe("pay", () => {
     expect(result).toMatchObject({ ok: true, data: { txHash: "abc123", amount: "0.001", truncated: true } });
   });
 
+  it("returns the settlement when the body stops arriving", async () => {
+    vi.useFakeTimers();
+    try {
+      const cancel = vi.fn(() => new Promise<void>(() => {}));
+      const stalled = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("data: 1\n"));
+        },
+        cancel,
+      });
+      const pending = run({ pay: paying(() => ({ ...settled(), response: new Response(stalled) })) });
+      await vi.advanceTimersByTimeAsync(10_000);
+      const { result } = await pending;
+      expect(result).toMatchObject({
+        ok: true,
+        data: { txHash: "abc123", amount: "0.001", body: "data: 1\n", truncated: true },
+      });
+      expect(cancel).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the start of a body that fails part way", async () => {
+    let pulls = 0;
+    const broken = new ReadableStream({
+      pull(controller) {
+        if (pulls++ === 0) controller.enqueue(new TextEncoder().encode("start" + "x".repeat(16_370)));
+        else controller.error(new TypeError("terminated"));
+      },
+    });
+    const { result } = await run({ pay: paying(() => ({ ...settled(), response: new Response(broken) })) });
+    if (!result.ok) throw new Error("expected ok");
+    expect(result.data.body.startsWith("start")).toBe(true);
+    expect(result.data.body).toHaveLength(16_384);
+    expect(result.data.truncated).toBe(true);
+  });
+
   it("explains a guard refusal", async () => {
     const err = new GuardDenied("daily_cap", { card: CARD, attempted: "0.001", limit: "1" });
     const { result } = await run({ pay: throwing(err) });
@@ -142,6 +180,23 @@ describe("pay", () => {
   it("scrubs the secret out of a denial's detail", async () => {
     const err = new PaymentError({ kind: "rejected", detail: `seller_refused: ${AGENT.secret()}` });
     await run({ pay: throwing(err) });
+  });
+
+  it.each([
+    ["a seller refusal", (detail: string) => new PaymentError({ kind: "rejected", detail: `seller_refused: ${detail}` })],
+    ["an unconfirmed payment", (detail: string) => new PaymentError({ kind: "unconfirmed", detail })],
+    ["a card denial", (detail: string) => new CardPolicyDenied("unknown", "simulate", { detail })],
+    ["a guard refusal", (detail: string) => new GuardDenied("stopped", { card: CARD, attempted: "0.001", detail })],
+  ])("leaves no part of the RPC URL when %s is cut short", async (_name, make) => {
+    const rpcUrl = "https://rpc.example.com/key-123456789";
+    // Each explanation cuts its detail at 200 characters; try the URL at every offset around the cut.
+    for (let pad = 130; pad <= 200; pad++) {
+      const { result } = await run({
+        pay: throwing(make(`${"x".repeat(pad)} ${rpcUrl}`)),
+        config: { ...config, rpcUrl },
+      });
+      expect(JSON.stringify(result)).not.toMatch(/key-|rpc\.exam/);
+    }
   });
 
   it("needs the agent secret", async () => {

@@ -22,6 +22,8 @@ const DIRECTORY_TIMEOUT_MS = 10_000;
 const RECENT_RECEIPTS = 5;
 /** Longest response body `pay` hands to the agent, in characters. */
 const BODY_MAX = 16_384;
+/** How long `pay` waits for the whole body once the seller has answered. */
+const BODY_TIMEOUT_MS = 10_000;
 const STATE_NAMES = ["active", "frozen", "cancelled"] as const;
 const PROTOCOLS = ["x402", "mpp"] as const;
 const KINDS = ["http", "mcp"] as const;
@@ -286,31 +288,62 @@ export function createMooringTools(deps: ToolDeps) {
     }
   }
 
-  /** A denial with the secret and the RPC URL taken out of every text. */
-  function refusal(denial: Explanation) {
-    const clean = { ...denial, cause: scrub(denial.cause), fix: scrub(denial.fix) };
-    return { ok: false as const, denial: clean };
+  /**
+   * The explanation of a refused payment. The secret and the RPC URL are taken
+   * out of the error's detail first: `explainDenial` cuts it, and half a URL
+   * would no longer be recognised.
+   */
+  function refusal(err: GuardDenied | CardPolicyDenied | PaymentError) {
+    const detail = err.detail === undefined ? undefined : scrub(err.detail);
+    const clean =
+      err instanceof PaymentError
+        ? new PaymentError({ kind: err.kind, transaction: err.transaction, detail })
+        : err instanceof GuardDenied
+          ? new GuardDenied(err.reason, { card: err.card, attempted: err.attempted, limit: err.limit, detail })
+          : new CardPolicyDenied(err.reason, err.stage, {
+              contractError: err.contractError,
+              detail,
+              merchant: err.merchant,
+              card: err.card,
+              appUrl: err.appUrl,
+            });
+    return { ok: false as const, denial: explainDenial(clean) };
   }
 
   /**
-   * The body as text, read no further than `BODY_MAX`. A body that cannot be
-   * read must not turn a made payment into an error, so it is reported in place.
+   * The body as text, read no further than `BODY_MAX` and no longer than
+   * `BODY_TIMEOUT_MS`. A body that fails or stalls must not hide a made
+   * payment, so what arrived is returned, marked as truncated.
    */
   async function readBody(response: Response): Promise<{ body: string; truncated: boolean }> {
     let body = "";
+    let complete = false;
+    let failed = "";
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<null>((resolve) => {
+      timer = setTimeout(resolve, BODY_TIMEOUT_MS, null);
+    });
     try {
       const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
+      complete = !reader;
       while (reader && body.length <= BODY_MAX) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        body += value;
+        const chunk = await Promise.race([reader.read(), deadline]);
+        if (chunk === null) break;
+        if (chunk.done) {
+          complete = true;
+          break;
+        }
+        body += chunk.value;
       }
-      if (body.length > BODY_MAX) await reader?.cancel();
+      // Not awaited: a stalled source may never finish cancelling.
+      if (!complete) reader?.cancel().catch(() => {});
     } catch (err) {
-      const why = err instanceof Error ? err.message : String(err);
-      return { body: scrub(`${body}\n[the rest of the body could not be read: ${why}]`.slice(-BODY_MAX)), truncated: true };
+      failed = `\n[the rest of the body could not be read: ${scrub(err instanceof Error ? err.message : String(err))}]`;
+    } finally {
+      clearTimeout(timer);
     }
-    return { body: body.slice(0, BODY_MAX), truncated: body.length > BODY_MAX };
+    const text = body + failed;
+    return { body: text.slice(0, BODY_MAX), truncated: !complete || text.length > BODY_MAX };
   }
 
   async function payOutput({ response, protocol, settlement, receipt }: PayResult): Promise<PayOut> {
@@ -332,8 +365,8 @@ export function createMooringTools(deps: ToolDeps) {
     const { url, method, body, headers } = PayArgs.parse(args);
     // The configuration enforces this too; no payment path relies on that alone.
     if (config.network === "stellar:pubnet") {
-      if (!config.allowPubnet) return refusal(explainDenial({ code: "pubnet_locked" }));
-      if (!config.rpcUrl) return refusal(explainDenial({ code: "rpc_required" }));
+      if (!config.allowPubnet) return { ok: false, denial: explainDenial({ code: "pubnet_locked" }) };
+      if (!config.rpcUrl) return { ok: false, denial: explainDenial({ code: "rpc_required" }) };
     }
     if (!config.agentSecret) {
       return failure("config", new Error("MOORING_AGENT_SECRET is not set, so this server cannot pay."));
@@ -367,7 +400,7 @@ export function createMooringTools(deps: ToolDeps) {
       return { ok: true, data: await payOutput(result) };
     } catch (err) {
       if (err instanceof GuardDenied || err instanceof CardPolicyDenied || err instanceof PaymentError) {
-        return refusal(explainDenial(err));
+        return refusal(err);
       }
       return failure("transport", err);
     }

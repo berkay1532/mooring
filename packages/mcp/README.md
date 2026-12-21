@@ -74,7 +74,8 @@ A configuration error is printed to stderr as one line and the server exits with
 
 Amounts are decimal USDC strings. Every structured result has `ok`. A refusal is an error result with
 `ok: false` and either `denial` (the same shape as `explain_denial`) or `error` (`config` or `transport`) with a
-`message`. Response bodies longer than 16,384 characters are cut and marked `truncated: true`.
+`message`. Response bodies longer than 16,384 characters are cut and marked `truncated: true`, as is a body that fails
+or has not finished 10 seconds after the seller answered; the payment fields are returned either way.
 
 An expired card can still report `state: "active"`: compare `expiresAt` with the current time.
 
