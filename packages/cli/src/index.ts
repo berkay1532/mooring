@@ -11,9 +11,9 @@ import {
   DEFAULT_APP_URL,
   GuardDenied,
   PaymentError,
-  allowMerchantUrl,
   createCard,
   deploymentFor,
+  explainDenial,
   nextCardIndex,
   parseGuardConfig,
   pay,
@@ -89,12 +89,21 @@ function stringifyBigints(value: unknown): unknown {
   return value;
 }
 
+/** A refusal as the CLI prints it: what happened, why, and what to do next. */
+function printExplanation(deps: CliDeps, err: Error): void {
+  const e = explainDenial(err);
+  deps.stdout(`Refused: ${e.title}`);
+  deps.stdout(e.cause);
+  deps.stdout(`Next: ${e.fix}`);
+  if (e.fixUrl) deps.stdout(`Allow it: ${e.fixUrl}`);
+}
+
 export function buildProgram(deps: CliDeps = realDeps): Command {
   const program = new Command();
   program
     .name("mooring")
     .description("CLI for Mooring spending cards (Soroban custom accounts on Stellar)")
-    .version("0.4.0");
+    .version("0.5.0");
 
   program
     .command("keygen")
@@ -232,23 +241,18 @@ export function buildProgram(deps: CliDeps = realDeps): Command {
             deps.stdout(
               `refused before signing: ${err.reason} (${err.attempted} USDC attempted${err.limit !== undefined ? `, limit ${err.limit}` : ""})`,
             );
+            printExplanation(deps, err);
             process.exitCode = 2;
             return;
           }
           if (err instanceof CardPolicyDenied) {
-            deps.stdout(`Denied (${err.reason}) at ${err.stage}`);
-            if (err.merchant?.url) {
-              deps.stdout(`Allow it: ${allowMerchantUrl(DEFAULT_APP_URL, opts.card, err.merchant.url)}`);
-            }
+            printExplanation(deps, err);
             process.exitCode = 2;
             return;
           }
           if (err instanceof PaymentError && err.detail?.startsWith("agent_unfunded")) {
             // An agent-paid MPP charge needs the agent account to exist with XLM for the fee.
-            deps.stdout(err.detail);
-            deps.stdout(
-              `Fund the agent account with XLM (testnet: https://friendbot.stellar.org?addr=${agent.publicKey()})`,
-            );
+            printExplanation(deps, err);
             process.exitCode = 1;
             return;
           }

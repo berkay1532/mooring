@@ -109,7 +109,12 @@ describe("mooring pay", () => {
     const loadGuardConfig = vi.fn(() => ({ dailyCap: "9", maxPerTx: "1" }));
     const deps = payDeps(out, pay, { appendReceipt, guardFor, loadGuardConfig });
     await buildProgram(deps).parseAsync(["node", "mooring", "pay", "http://x/weather", "--card", CARD, "--daily-cap", "0.0005"]);
-    expect(out).toEqual(["refused before signing: daily_cap (0.001 USDC attempted, limit 0.0005)"]);
+    expect(out).toEqual([
+      "refused before signing: daily_cap (0.001 USDC attempted, limit 0.0005)",
+      "Refused: The local daily cap would be exceeded",
+      "This payment does not fit under the local daily cap. (0.001 USDC attempted, limit 0.0005)",
+      "Next: Wait until the next UTC day, or raise the local daily cap.",
+    ]);
     expect(process.exitCode).toBe(2);
     expect(appendReceipt).toHaveBeenCalledWith("/state", denied);
     // The flag wins over the file/env config key by key; the rest is kept.
@@ -125,7 +130,12 @@ describe("mooring pay", () => {
       throw new GuardDenied("stopped", { card: CARD, attempted: "0.001" });
     });
     await buildProgram(payDeps(out, pay)).parseAsync(["node", "mooring", "pay", "http://x/weather", "--card", CARD]);
-    expect(out).toEqual(["refused before signing: stopped (0.001 USDC attempted)"]);
+    expect(out).toEqual([
+      "refused before signing: stopped (0.001 USDC attempted)",
+      "Refused: Payments are stopped on this machine",
+      "The local stop switch is on. (0.001 USDC attempted)",
+      "Next: Run `mooring resume` once it is safe to pay again.",
+    ]);
     expect(process.exitCode).toBe(2);
     process.exitCode = undefined;
   });
@@ -174,22 +184,20 @@ describe("mooring pay", () => {
   ])("prints the allow link on a denial when the merchant has a url (%j)", async (merchant, hasLink) => {
     const out: string[] = [];
     process.exitCode = undefined;
-    const denied = new CardPolicyDenied("not_allowlisted", "precheck", { merchant });
+    const denied = new CardPolicyDenied("not_allowlisted", "precheck", { card: CARD, merchant });
     const program = buildProgram(
       payDeps(out, async () => {
         throw denied;
       }),
     );
     await program.parseAsync(["node", "mooring", "pay", "http://x/weather", "--card", CARD]);
-    expect(out[0]).toBe("Denied (not_allowlisted) at precheck");
-    if (hasLink) {
-      expect(out).toEqual([
-        "Denied (not_allowlisted) at precheck",
-        `Allow it: https://app.mooring.live/allow?card=${CARD}&url=${encodeURIComponent("https://api.test/weather")}`,
-      ]);
-    } else {
-      expect(out).toEqual(["Denied (not_allowlisted) at precheck"]);
-    }
+    const explained = [
+      "Refused: The merchant is not on the card's allowlist",
+      "This merchant is not on the card's allowlist.",
+      "Next: Ask the card owner to allow this merchant.",
+    ];
+    const link = `Allow it: https://app.mooring.live/allow?card=${CARD}&url=${encodeURIComponent("https://api.test/weather")}`;
+    expect(out).toEqual(hasLink ? [...explained, link] : explained);
     expect(process.exitCode).toBe(2);
     process.exitCode = undefined;
   });
@@ -207,8 +215,9 @@ describe("mooring pay", () => {
     );
     await program.parseAsync(["node", "mooring", "pay", "http://x/weather", "--card", CARD]);
     expect(out).toEqual([
-      detail,
-      `Fund the agent account with XLM (testnet: https://friendbot.stellar.org?addr=${agentKey})`,
+      "Refused: The agent account has no XLM",
+      `The agent account pays the network fee for this payment and it is not funded. (${detail})`,
+      `Next: Fund the agent account with XLM for the network fee (testnet: https://friendbot.stellar.org?addr=${agentKey})`,
     ]);
     expect(out.join("\n")).not.toContain(SECRET);
     expect(process.exitCode).toBe(1);
