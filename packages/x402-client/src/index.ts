@@ -11,6 +11,8 @@ export {
   classifyContractError,
 } from "./denial.js";
 export type { DeniedMerchant, DenialReason, DenialStage, GuardReason } from "./denial.js";
+export { explainDenial } from "./explain.js";
+export type { Explanation, ExplanationCode } from "./explain.js";
 export { reconcileSettlement } from "./reconcile.js";
 export type { SettlementOutcome } from "./reconcile.js";
 export { precheck } from "./precheck.js";
