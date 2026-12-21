@@ -59,6 +59,18 @@ describe("createServer", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("marks which tools only read, and that pay spends", async () => {
+    const client = await connect();
+    const { tools } = await client.listTools();
+    const annotations = Object.fromEntries(tools.map((t) => [t.name, t.annotations]));
+    expect(annotations).toEqual({
+      list_services: { readOnlyHint: true },
+      card_status: { readOnlyHint: true },
+      pay: { destructiveHint: true, openWorldHint: true },
+      explain_denial: { readOnlyHint: true },
+    });
+  });
+
   it("tells the agent to compare expiresAt itself", async () => {
     const client = await connect();
     const { tools } = await client.listTools();

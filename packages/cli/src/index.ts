@@ -92,7 +92,9 @@ function stringifyBigints(value: unknown): unknown {
 /** A refusal as the CLI prints it: what happened, why, and what to do next. */
 function printExplanation(deps: CliDeps, err: Error): void {
   const e = explainDenial(err);
-  deps.stdout(`Refused: ${e.title}`);
+  // The bracket is the machine-readable form, for scripts.
+  const tag = err instanceof CardPolicyDenied ? ` [${err.reason} at ${err.stage}]` : "";
+  deps.stdout(`Refused: ${e.title}${tag}`);
   deps.stdout(e.cause);
   deps.stdout(`Next: ${e.fix}`);
   if (e.fixUrl) deps.stdout(`Allow it: ${e.fixUrl}`);

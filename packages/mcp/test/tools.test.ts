@@ -103,6 +103,11 @@ describe("explainDenial", () => {
     expect(data(tools.explainDenial({ text: "pubnet_locked: set the flag" })).code).toBe("pubnet_locked");
   });
 
+  it("says never to retry an unconfirmed payment line from the CLI", () => {
+    const text = "payment unconfirmed (tx abcd): the transaction was not observed";
+    expect(data(tools.explainDenial({ text }))).toMatchObject({ code: "unconfirmed", retry: "never" });
+  });
+
   it("asks for a code or a text", () => {
     expect(tools.explainDenial({})).toMatchObject({ ok: false, error: "config" });
   });
@@ -158,6 +163,17 @@ describe("listServices", () => {
     expect(await names({ query: "TOOLS.example" })).toEqual(["Weather tools"]);
     expect(await names({ query: "weather" })).toEqual(["Weather tools"]);
     expect(await names({ limit: 1 })).toEqual(["Mooring example quote"]);
+  });
+
+  it("says so when the query matches nothing", async () => {
+    const out = data(await createMooringTools(deps()).listServices({ query: "nothing-like-this" }));
+    expect(out).toEqual({ services: [], note: 'No service matches "nothing-like-this"' });
+  });
+
+  it("says so when no directory entry can be read", async () => {
+    const fetch = serveDirectory({ ...DIRECTORY, items: [{ title: "a newer shape" }] });
+    const out = data(await createMooringTools(deps({ fetch })).listServices({}));
+    expect(out).toEqual({ services: [], note: "The directory answered in a shape this version does not understand" });
   });
 
   it("omits `allowed` when the allowlist cannot be read", async () => {
@@ -218,6 +234,18 @@ describe("cardStatus", () => {
     );
     expect(CardStatusOut.parse(out)).toEqual(out);
     expect(JSON.stringify(out)).not.toContain(AGENT.secret());
+  });
+
+  it("reads the directory alongside the chain, not after it", async () => {
+    const fetch = serveDirectory();
+    let asked = 0;
+    const readCardInfo = async () => {
+      await Promise.resolve();
+      asked = fetch.mock.calls.length;
+      return info;
+    };
+    data(await createMooringTools(deps({ fetch, readCardInfo })).cardStatus());
+    expect(asked).toBe(1);
   });
 
   it("names frozen and cancelled cards and merchants without a directory", async () => {

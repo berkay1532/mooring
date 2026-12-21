@@ -167,6 +167,39 @@ describe("explainDenial by error", () => {
     expect(e.cause).toContain("something else");
   });
 
+  it("reads its own card denial message", () => {
+    const { message } = new CardPolicyDenied("frozen", "verify", { contractError: 3, detail: "facilitator said no" });
+    expect(explainDenial(new Error(message))).toMatchObject({ code: "frozen", stage: "verify", retry: "after_owner_action" });
+  });
+
+  it("reads its own guard refusal message, with the amounts", () => {
+    const { message } = new GuardDenied("daily_cap", { card: CARD, attempted: "0.001", limit: "0.0005" });
+    const e = explainDenial(new Error(message));
+    expect(e).toMatchObject({ code: "daily_cap", stage: "guard", retry: "later" });
+    expect(e.cause).toContain("0.001 USDC");
+  });
+
+  it("never says to retry an unconfirmed payment message", () => {
+    for (const opts of [
+      { transaction: "abcd", detail: "seller_refused: transaction not confirmed" },
+      { detail: "socket closed" },
+      {},
+    ]) {
+      const { message } = new PaymentError({ kind: "unconfirmed", ...opts });
+      for (const text of [message, `PaymentError: ${message}`]) {
+        expect(explainDenial(new Error(text))).toMatchObject({ code: "unconfirmed", retry: "never" });
+      }
+    }
+    expect(explainDenial(new Error("payment unconfirmed (tx abcd)")).cause).toContain("tx abcd");
+  });
+
+  it("classifies the detail of its own rejected payment message", () => {
+    const { message } = new PaymentError({ kind: "rejected", detail: "seller_refused: out of stock" });
+    const e = explainDenial(new Error(message));
+    expect(e).toMatchObject({ code: "seller_refused", stage: "seller", retry: "later" });
+    expect(e.cause).toContain("out of stock");
+  });
+
   it("is exported from the package index", () => {
     expect(index.explainDenial).toBe(explainDenial);
   });

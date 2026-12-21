@@ -207,6 +207,14 @@ const DETAIL_MAX = 200;
 /** The host's auth-failure phrase, capturing the account that failed. */
 const FAILED_ACCOUNT = /failed account authentication with error"?,\s*(C[A-Z2-7]{55})\b/;
 
+/*
+ * The client's own error texts (`denial.ts`), as they reach an agent that only
+ * has the printed line, with or without an `Error:` name in front.
+ */
+const CARD_MESSAGE = /^(?:\w*Error: )?card policy denied \((\w+)\) at (precheck|simulate|verify|settle)\b/;
+const GUARD_MESSAGE = /^(?:\w*Error: )?guard refused \((\w+)\)(?: before signing: (.*))?/;
+const PAYMENT_MESSAGE = /^(?:\w*Error: )?payment (unconfirmed|rejected)(?: \(tx (\w+)\))?(?:: (.*))?/;
+
 /** Causes that the detail adds nothing to: the table already says it all. */
 const FIXED_CAUSE: ReadonlySet<ExplanationCode> = new Set([
   "frozen", "cancelled", "expired", "not_allowlisted", "over_per_tx_cap", "over_budget",
@@ -244,6 +252,28 @@ function paymentCode(detail: string): ExplanationCode | undefined {
   return undefined;
 }
 
+/** A `PaymentError`'s explanation, or `undefined` for a rejection its detail does not classify. */
+function explainPayment(kind: string, detail: string, transaction?: string): Explanation | undefined {
+  // Checked first: whatever the detail says, the money may have moved.
+  if (kind === "unconfirmed") return explain("unconfirmed", { detail: transaction ? `tx ${transaction}` : detail });
+  const code = paymentCode(detail);
+  if (!code) return undefined;
+  return explain(code, { detail: code === "seller_refused" ? detail.slice("seller_refused:".length) : detail });
+}
+
+/** The explanation of one of the client's own error texts, or `undefined`. */
+function explainMessage(message: string): Explanation | undefined {
+  const payment = PAYMENT_MESSAGE.exec(message);
+  if (payment) return explainPayment(payment[1]!, payment[3] ?? "", payment[2]);
+  const card = CARD_MESSAGE.exec(message);
+  if (card && Object.hasOwn(TABLE, card[1]!)) {
+    return explain(card[1] as ExplanationCode, { stage: card[2] as DenialStage, detail: message });
+  }
+  const guard = GUARD_MESSAGE.exec(message);
+  if (guard && Object.hasOwn(TABLE, guard[1]!)) return explain(guard[1] as ExplanationCode, { detail: guard[2] });
+  return undefined;
+}
+
 function explainError(err: Error): Explanation {
   if (err instanceof CardPolicyDenied) {
     return explain(err.reason, {
@@ -259,16 +289,11 @@ function explainError(err: Error): Explanation {
     return explain(err.reason, { detail: err.detail ? `${amounts} — ${err.detail}` : amounts });
   }
   if (err instanceof PaymentError) {
-    const detail = err.detail ?? "";
-    // Checked first: whatever the detail says, the money may have moved.
-    if (err.kind === "unconfirmed") {
-      return explain("unconfirmed", { detail: err.transaction ? `tx ${err.transaction}` : detail });
-    }
-    const code = paymentCode(detail);
-    if (code) {
-      return explain(code, { detail: code === "seller_refused" ? detail.slice("seller_refused:".length) : detail });
-    }
+    const known = explainPayment(err.kind, err.detail ?? "", err.transaction);
+    if (known) return known;
   }
+  const own = explainMessage(err.message);
+  if (own) return own;
   const config = /^(pubnet_locked|rpc_required|invalid_network)[: ]/.exec(err.message)?.[1];
   if (config) return explain(config as ExplanationCode, {});
   // The card is whichever account the host says failed authentication.

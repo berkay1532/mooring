@@ -170,18 +170,22 @@ export function createMooringTools(deps: ToolDeps) {
     return { ok: false as const, error, message: scrub(message).split("\n")[0]! };
   }
 
-  /** The directory's readable entries for the card's network; `null` when it cannot be read. */
-  async function readDirectory(): Promise<DirectoryItem[] | null> {
+  /**
+   * The directory for the card's network: its readable entries and how many it
+   * sent; `null` when it cannot be read.
+   */
+  async function readDirectory(): Promise<{ items: DirectoryItem[]; sent: number } | null> {
     try {
       const res = await deps.fetch(`${config.appUrl}/api/directory?network=${encodeURIComponent(config.network)}`, {
         signal: AbortSignal.timeout(DIRECTORY_TIMEOUT_MS),
       });
       if (!res.ok) return null;
       const { items } = Directory.parse(await res.json());
-      return items.flatMap((item) => {
+      const readable = items.flatMap((item) => {
         const parsed = DirectoryItem.safeParse(item);
         return parsed.success ? [parsed.data] : [];
       });
+      return { items: readable, sent: items.length };
     } catch {
       return null;
     }
@@ -189,16 +193,18 @@ export function createMooringTools(deps: ToolDeps) {
 
   async function listServices(args: ListServicesArgs): Promise<ToolResult<ListServicesOut>> {
     const { query, limit } = ListServicesArgs.parse(args);
-    const items = await readDirectory();
-    if (!items?.length) {
-      const note = items
-        ? `The directory lists no payable services on ${config.network}.`
-        : `The service directory at ${config.appUrl} could not be read; try again later.`;
+    const directory = await readDirectory();
+    if (!directory?.items.length) {
+      const note = !directory
+        ? `The service directory at ${config.appUrl} could not be read; try again later.`
+        : directory.sent > 0
+          ? "The directory answered in a shape this version does not understand"
+          : `The directory lists no payable services on ${config.network}.`;
       return { ok: true, data: { services: [], note } };
     }
     const allowlist = await deps.readMerchants(rpcUrl, passphrase, config.card).catch(() => null);
     const needle = query?.trim().toLowerCase() ?? "";
-    const services = items
+    const services = directory.items
       .filter((item) => [item.name, item.host, ...item.tags].some((s) => s.toLowerCase().includes(needle)))
       .slice(0, limit)
       .map((item) => ({
@@ -214,7 +220,8 @@ export function createMooringTools(deps: ToolDeps) {
         source: item.source,
         payable: item.kind !== "mcp",
       }));
-    return { ok: true, data: { services } };
+    const note = needle && !services.length ? `No service matches "${query!.trim()}"` : undefined;
+    return { ok: true, data: { services, ...(note && { note }) } };
   }
 
   /** The last few receipts, newest first, without their signatures. */
@@ -238,15 +245,18 @@ export function createMooringTools(deps: ToolDeps) {
   async function cardStatus(): Promise<ToolResult<CardStatusOut>> {
     let info: CardInfo;
     let merchants: string[];
+    let directory: Awaited<ReturnType<typeof readDirectory>>;
     try {
-      [info, merchants] = await Promise.all([
+      [info, merchants, directory] = await Promise.all([
         deps.readCardInfo(rpcUrl, passphrase, config.card),
         deps.readMerchants(rpcUrl, passphrase, config.card),
+        // Never rejects; read here so its timeout does not come after the chain's time.
+        readDirectory(),
       ]);
     } catch (err) {
       return failure("transport", err);
     }
-    const names = new Map((await readDirectory())?.map((item) => [item.payTo, item.name]));
+    const names = new Map(directory?.items.map((item) => [item.payTo, item.name]));
     try {
       const guard = await deps.guard.snapshot(config.card);
       const cap = (value: string | undefined) => (value === undefined ? null : usdc(value));

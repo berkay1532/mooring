@@ -1,5 +1,5 @@
 import { execSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CARD, DIRECTORY } from "./helpers.js";
 
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -20,7 +20,8 @@ let client: Client;
 let stderr = "";
 
 beforeAll(async () => {
-  if (!existsSync(bin)) execSync("npm run build", { cwd: packageRoot, stdio: "pipe" });
+  // Always, so a stale `dist` is never what gets tested.
+  execSync("npm run build", { cwd: packageRoot, stdio: "pipe" });
   // Stands in for the app and, so no test reaches the network, for the RPC (which it is not: reads fail).
   fixture = createServer((req, res) => {
     const found = req.url?.startsWith("/api/directory");
@@ -43,6 +44,11 @@ beforeAll(async () => {
   client = new Client({ name: "test", version: "0.0.0" });
   await client.connect(transport);
 }, 120_000);
+
+// Each test judges only what the server wrote while it ran.
+beforeEach(() => {
+  stderr = "";
+});
 
 afterAll(async () => {
   await client?.close();
@@ -85,6 +91,11 @@ describe("mooring-mcp over stdio", () => {
       });
       server.on("exit", (code) => reject(new Error(`server exited with ${code}`)));
     });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Below the test's own timeout, so `finally` still runs and the child is never orphaned.
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`no answer within 15 s: ${stdout}`)), 15_000);
+    });
     try {
       send({
         id: 1,
@@ -93,8 +104,9 @@ describe("mooring-mcp over stdio", () => {
       });
       send({ method: "notifications/initialized" });
       send({ id: 2, method: "tools/call", params: { name: "list_services", arguments: {} } });
-      await answered;
+      await Promise.race([answered, deadline]);
     } finally {
+      clearTimeout(timer);
       server.kill();
     }
     const messages = stdout

@@ -50,6 +50,7 @@ export function createServer(tools: ReturnType<typeof createMooringTools>, meta:
     "list_services",
     {
       title: "List paid services",
+      annotations: { readOnlyHint: true },
       description:
         "Lists services that can be paid per request from the Mooring directory, with the USDC price and " +
         "whether the merchant is on this card's allowlist (`allowed`). Entries with `payable: false` cannot be called with `pay`.",
@@ -63,6 +64,7 @@ export function createServer(tools: ReturnType<typeof createMooringTools>, meta:
     "card_status",
     {
       title: "Card status",
+      annotations: { readOnlyHint: true },
       description:
         "Reads the spending card: balance, budget left in this period, per-payment cap, allowlisted merchants, " +
         "local limits and recent receipts. Compare `expiresAt` with the current time yourself: an expired card " +
@@ -77,6 +79,7 @@ export function createServer(tools: ReturnType<typeof createMooringTools>, meta:
     "pay",
     {
       title: "Pay for a request",
+      annotations: { destructiveHint: true, openWorldHint: true },
       description:
         "Requests a URL and, if the seller answers 402, pays it in USDC from the card (x402 or MPP), within the " +
         "card's on-chain policy and the local limits. This spends money. Do not repeat a payment whose denial " +
@@ -91,6 +94,7 @@ export function createServer(tools: ReturnType<typeof createMooringTools>, meta:
     "explain_denial",
     {
       title: "Explain a refused payment",
+      annotations: { readOnlyHint: true },
       description: "Explains why a payment was refused and what to do. Pass the denial `code`, the error `text`, or both.",
       inputSchema: z.object({ code: z.string().optional(), text: z.string().optional() }),
       outputSchema: output(Explanation),

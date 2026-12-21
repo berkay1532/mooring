@@ -192,7 +192,7 @@ describe("mooring pay", () => {
     );
     await program.parseAsync(["node", "mooring", "pay", "http://x/weather", "--card", CARD]);
     const explained = [
-      "Refused: The merchant is not on the card's allowlist",
+      "Refused: The merchant is not on the card's allowlist [not_allowlisted at precheck]",
       "This merchant is not on the card's allowlist.",
       "Next: Ask the card owner to allow this merchant.",
     ];
