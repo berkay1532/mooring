@@ -209,11 +209,12 @@ const FAILED_ACCOUNT = /failed account authentication with error"?,\s*(C[A-Z2-7]
 
 /*
  * The client's own error texts (`denial.ts`), as they reach an agent that only
- * has the printed line, with or without an `Error:` name in front.
+ * has the printed line, with or without the error class name (`Error:`, `CardPolicyDenied:`,
+ * `GuardDenied:`, `PaymentError:`) in front.
  */
-const CARD_MESSAGE = /^(?:\w*Error: )?card policy denied \((\w+)\) at (precheck|simulate|verify|settle)\b/;
-const GUARD_MESSAGE = /^(?:\w*Error: )?guard refused \((\w+)\)(?: before signing: (.*))?/;
-const PAYMENT_MESSAGE = /^(?:\w*Error: )?payment (unconfirmed|rejected)(?: \(tx (\w+)\))?(?:: (.*))?/;
+const CARD_MESSAGE = /^(?:\w*(?:Error|Denied): )?card policy denied \((\w+)\) at (precheck|simulate|verify|settle)\b/;
+const GUARD_MESSAGE = /^(?:\w*(?:Error|Denied): )?guard refused \((\w+)\)(?: before signing: (.*))?/;
+const PAYMENT_MESSAGE = /^(?:\w*(?:Error|Denied): )?payment (unconfirmed|rejected)(?: \(tx (\w+)\))?(?:: (.*))?/;
 
 /** Causes that the detail adds nothing to: the table already says it all. */
 const FIXED_CAUSE: ReadonlySet<ExplanationCode> = new Set([

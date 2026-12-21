@@ -168,15 +168,19 @@ describe("explainDenial by error", () => {
   });
 
   it("reads its own card denial message", () => {
-    const { message } = new CardPolicyDenied("frozen", "verify", { contractError: 3, detail: "facilitator said no" });
-    expect(explainDenial(new Error(message))).toMatchObject({ code: "frozen", stage: "verify", retry: "after_owner_action" });
+    const err = new CardPolicyDenied("frozen", "verify", { contractError: 3, detail: "facilitator said no" });
+    for (const text of [err.message, String(err)]) {
+      expect(explainDenial(new Error(text))).toMatchObject({ code: "frozen", stage: "verify", retry: "after_owner_action" });
+    }
   });
 
   it("reads its own guard refusal message, with the amounts", () => {
-    const { message } = new GuardDenied("daily_cap", { card: CARD, attempted: "0.001", limit: "0.0005" });
-    const e = explainDenial(new Error(message));
-    expect(e).toMatchObject({ code: "daily_cap", stage: "guard", retry: "later" });
-    expect(e.cause).toContain("0.001 USDC");
+    const err = new GuardDenied("daily_cap", { card: CARD, attempted: "0.001", limit: "0.0005" });
+    for (const text of [err.message, String(err)]) {
+      const e = explainDenial(new Error(text));
+      expect(e).toMatchObject({ code: "daily_cap", stage: "guard", retry: "later" });
+      expect(e.cause).toContain("0.001 USDC");
+    }
   });
 
   it("never says to retry an unconfirmed payment message", () => {

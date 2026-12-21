@@ -142,7 +142,7 @@ succeeds. The CLI prints the same link on an `Allow it: <link>` line.
 `explainDenial(input)` turns any refusal into one structure:
 `{ code, stage?, title, cause, fix, fixUrl?, retry }`. `input` is a thrown error
 (`CardPolicyDenied`, `GuardDenied`, `PaymentError`) or a `{ code, card?, merchant?, appUrl?, detail? }`
-object. An `Error` that carries only the text of one of those messages (a line copied from the CLI) is
+object. An `Error` that carries only the text of one of those messages (the error message as `String(err)` prints it, or as a script logged it; the CLI's own `Refused:` block is a rendering, not an error message) is
 recognised too. `retry` is `never`, `after_owner_action`, `later` or `now`; `fixUrl` is the allow link for
 `not_allowlisted` when the card and the service URL are known. A failure it does not recognise comes
 back as `unknown`. The CLI's `Refused:` output and the [MCP server](mcp.md) both use it.
