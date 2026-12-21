@@ -1,0 +1,43 @@
+{
+  "network": "stellar:testnet",
+  "fetchedAt": "2026-12-22T00:00:00.000Z",
+  "sources": [{ "source": "mooring", "ok": true, "count": 2 }],
+  "items": [
+    {
+      "id": "mooring:stellar:testnet:GAW3KSJBGKNWH4LMUQRXBCSAUL4YUAF4LEHMONMDXFBMA3I524NXLOIG:https://api.mooring.live/quote",
+      "source": "mooring",
+      "url": "https://api.mooring.live/quote",
+      "host": "api.mooring.live",
+      "name": "Mooring example quote",
+      "payTo": "GAW3KSJBGKNWH4LMUQRXBCSAUL4YUAF4LEHMONMDXFBMA3I524NXLOIG",
+      "network": "stellar:testnet",
+      "asset": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+      "amount": "10000",
+      "scheme": "exact",
+      "kind": "http",
+      "protocol": "x402",
+      "method": "GET",
+      "tags": ["example"],
+      "proxy": false,
+      "verified": true
+    },
+    {
+      "id": "rail402:stellar:testnet:GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6:https://tools.example.com/mcp",
+      "source": "rail402",
+      "url": "https://tools.example.com/mcp",
+      "host": "tools.example.com",
+      "name": "Weather tools",
+      "payTo": "GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6",
+      "network": "stellar:testnet",
+      "asset": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+      "amount": "2500000",
+      "scheme": "exact",
+      "kind": "mcp",
+      "protocol": "x402",
+      "tags": ["weather"],
+      "proxy": false,
+      "verified": false
+    }
+  ],
+  "other": { "network": "stellar:pubnet", "count": 0, "proxyCount": 0, "items": [] }
+}
