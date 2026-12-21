@@ -135,7 +135,26 @@ merchant the payment was addressed to, and its message ends with `— allow it: 
 opens the web app's `/allow` screen for this card and service (`appUrl` in the client options
 overrides the default `https://app.mooring.live`); the query string of the service URL is
 stripped from it. The owner approves there in one transaction and the agent's next request
-succeeds. The CLI prints the same link as a second line, `Allow it: <link>`.
+succeeds. The CLI prints the same link on an `Allow it: <link>` line.
+
+### Explaining a refusal
+
+`explainDenial(input)` turns any refusal into one structure:
+`{ code, stage?, title, cause, fix, fixUrl?, retry }`. `input` is a thrown error
+(`CardPolicyDenied`, `GuardDenied`, `PaymentError`) or a `{ code, card?, merchant?, appUrl?, detail? }`
+object. `retry` is `never`, `after_owner_action`, `later` or `now`; `fixUrl` is the allow link for
+`not_allowlisted` when the card and the service URL are known. A failure it does not recognise comes
+back as `unknown`. The CLI's `Refused:` output and the [MCP server](mcp.md) both use it.
+
+```ts
+try {
+  await fetchWithPayment(url);
+} catch (err) {
+  if (!(err instanceof Error)) throw err;
+  const { title, fix, retry, fixUrl } = explainDenial(err);
+  console.error(title, fix, retry, fixUrl ?? "");
+}
+```
 
 ### `PaymentError` — everything that is not the card's verdict
 
@@ -268,13 +287,17 @@ AGENT_SECRET=S… mooring pay http://localhost:3001/weather --card C…
 ```
 
 ```
-Denied (not_allowlisted) at precheck
+Refused: The merchant is not on the card's allowlist
+This merchant is not on the card's allowlist.
+Next: Ask the card owner to allow this merchant.
 Allow it: https://app.mooring.live/allow?card=C…&url=http%3A%2F%2Flocalhost%3A3001%2Fweather
 ```
 
 `mooring pay` prints the HTTP status, the settlement transaction hash and the body. A policy
-denial prints `Denied (<reason>) at <stage>` and exits with code **2**, so a shell script can tell
-a refused payment from a broken one. `--no-precheck` skips the local mirror (the card still
+denial prints the `Refused:` block above (title, cause, `Next:` and, for an unlisted merchant,
+`Allow it:`) and exits with code **2**, so a shell script can tell a refused payment from a broken
+one. A local guard refusal also exits **2**, with `refused before signing: …` as its first line;
+`agent_unfunded` exits **1**. `--no-precheck` skips the local mirror (the card still
 enforces); `--agent-secret-env <NAME>` reads the secret from a different env var; `--network` and
 `--rpc` select the network.
 

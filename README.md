@@ -76,6 +76,21 @@ Then:
 `npm run pay` pays `https://api.mooring.live/quote` (0.001 USDC over x402) through `pay()`, inside
 local caps, and records a signed receipt. See [`packages/create-mooring-agent`](packages/create-mooring-agent/README.md).
 
+## Use a card from Claude Code (MCP)
+
+Give Claude Code a card: it can list paid services, read its budget and pay x402 and MPP APIs.
+
+```sh
+claude mcp add \
+  --env MOORING_CARD=C... \
+  --env MOORING_AGENT_SECRET=S... \
+  --transport stdio mooring -- npx -y @mooring-live/mcp
+npx skills add berkay1532/mooring --skill mooring -a claude-code   # optional skill; Node 22.20+
+```
+
+The server runs locally, caps spending at 1 USDC per day by default on top of the card's on-chain policy,
+and honours `mooring stop`. Setup, tools and troubleshooting: [`docs/mcp.md`](docs/mcp.md).
+
 ## Pay an API from a card
 
 ```ts
@@ -107,8 +122,8 @@ mooring status --card C… --json             # label, policy, period, remaining
 AGENT_SECRET=S… mooring pay http://localhost:3001/weather --card C…
 ```
 
-A policy denial exits with code 2 and names the reason and the stage it was caught
-at. A `not_allowlisted` denial prints an `Allow it:` link that opens the approval screen in the web app. See [`packages/x402-client/README.md`](packages/x402-client/README.md) and
+A policy denial exits with code 2 and prints what was refused, why and what to do
+next. A `not_allowlisted` denial also prints an `Allow it:` link that opens the approval screen in the web app. See [`packages/x402-client/README.md`](packages/x402-client/README.md) and
 [`docs/x402-integration.md`](docs/x402-integration.md) — which also covers running
 the example merchant server in `examples/merchant-server`.
 
@@ -149,6 +164,7 @@ real testnet transactions; they are never run in CI.
 - `docs/design.md` — architecture and product scope
 - `docs/spike-w1-auth-mechanism.md` — why the card authorizes a plain SAC `transfer`
 - `docs/x402-integration.md` — how a card pays an x402 API: flow, denial semantics, setup
+- [`docs/mcp.md`](docs/mcp.md) — using a card from Claude Code and other MCP hosts
 - `docs/testnet.md` — deployment, payment walkthrough and testnet evidence
 - `docs/web-app.md` — the web app: screens, architecture, configuration, deployment,
   manual testnet checklist
