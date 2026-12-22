@@ -224,13 +224,33 @@ turn it on unless `MOORING_REPORT_DENIALS=0`.
 |---|---|---|---|
 | `card` | `string` | — | card contract address (`C…`); it is the payer |
 | `agent` | `Keypair` | — | the card's registered signer |
-| `network` | `"stellar:testnet" \| "stellar:pubnet"` | — | CAIP-2 network |
-| `rpcUrl` | `string` | testnet default; **required** on pubnet | Soroban RPC endpoint |
+| `network` | `"stellar:testnet" \| "stellar:pubnet"` | — | CAIP-2 network; pubnet is [locked](#pubnet-is-behind-a-flag) |
+| `rpcUrl` | `string` | `MOORING_RPC_URL`, else the public testnet RPC; **required** on pubnet | Soroban RPC endpoint |
+| `allowPubnet` | `boolean` | `false` | unlocks `stellar:pubnet`, as `MOORING_ALLOW_PUBNET=1` does |
 | `precheck` | `boolean` | `true` | run the local policy mirror before signing |
 | `appUrl` | `string` | `https://app.mooring.live` | base URL of the Mooring app used in the allow link |
 | `onDenial` | `(d: CardPolicyDenied) => void` | — | called at every denial stage |
 | `onPaymentError` | `(e: PaymentError) => void` | — | called for every non-policy failure |
-| `fetch` | `typeof fetch` | `globalThis.fetch` | transport (`createMooringFetch` only) |
+| `fetch` | `typeof fetch` | `globalThis.fetch` | transport (`createMooringFetch` and `pay`) |
+
+### Pubnet is behind a flag
+
+`stellar:pubnet` is off until the audit. It needs both:
+
+- `allowPubnet: true`, or the environment variable `MOORING_ALLOW_PUBNET=1`
+- an RPC URL: `rpcUrl`, or the environment variable `MOORING_RPC_URL`
+  ([providers](https://developers.stellar.org/docs/data/apis/rpc/providers))
+
+Without the flag, `pay()` rejects before any request with `PubnetLocked`:
+
+> pubnet_locked: stellar:pubnet is behind a flag until the audit: set MOORING_ALLOW_PUBNET=1. There
+> is no Mooring factory on pubnet; cards cannot be created there yet.
+
+With the flag and no RPC URL the code is `rpc_required`; any other network name is
+`invalid_network`. `resolveNetwork(input, env?)` applies the same rules and returns the passphrase,
+RPC URL, USDC contract, facilitator URL and explorer base of a network. `env` defaults to
+`process.env`; a browser has none, so pass the options there. `MOORING_RPC_URL` also replaces the
+default RPC on testnet, so unset it when you switch networks.
 
 ## API
 
@@ -243,6 +263,7 @@ turn it on unless `MOORING_REPORT_DENIALS=0`.
 | `CARD_ERRORS` | the full contract error table (codes 1-13, including owner-operation errors like `InvalidLabel`) mapped to short user-facing sentences |
 | `PaymentError` | every failure that is *not* the card's policy (`rejected` / `unconfirmed`) |
 | `reconcileSettlement(rpcUrl, network, hash)` | asks the ledger what became of a settlement transaction |
+| `resolveNetwork(input, env?)`, `NetworkConfig`, `PubnetLocked`, `USDC_BY_NETWORK`, `FACILITATOR_BY_NETWORK`, `EXPLORER_BY_NETWORK` | per-network settings and the pubnet gate |
 | `precheck(info, merchants, terms, now)` | the local policy mirror, on its own |
 | `readCardInfo(rpcUrl, passphrase, card)`, `readMerchants(…)` | read-only card views (`info()`, `merchants()`); `CardInfo.label` is the owner-chosen display name |
 | `pay(url, init, opts)`, `PayOptions`, `PayResult` | one call for x402 and MPP charge sellers; adds `guard`, `usdc`, `onReceipt` to the client options |

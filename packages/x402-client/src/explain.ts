@@ -215,6 +215,8 @@ const FAILED_ACCOUNT = /failed account authentication with error"?,\s*(C[A-Z2-7]
 const CARD_MESSAGE = /^(?:\w*(?:Error|Denied): )?card policy denied \((\w+)\) at (precheck|simulate|verify|settle)\b/;
 const GUARD_MESSAGE = /^(?:\w*(?:Error|Denied): )?guard refused \((\w+)\)(?: before signing: (.*))?/;
 const PAYMENT_MESSAGE = /^(?:\w*(?:Error|Denied): )?payment (unconfirmed|rejected)(?: \(tx (\w+)\))?(?:: (.*))?/;
+// `network.ts`'s `PubnetLocked` and the MCP server's refusals start with their code.
+const CONFIG_MESSAGE = /^(?:(?:\w*(?:Error|Denied)|PubnetLocked): )?(pubnet_locked|rpc_required|invalid_network)[: ]/;
 
 /** Causes that the detail adds nothing to: the table already says it all. */
 const FIXED_CAUSE: ReadonlySet<ExplanationCode> = new Set([
@@ -295,7 +297,7 @@ function explainError(err: Error): Explanation {
   }
   const own = explainMessage(err.message);
   if (own) return own;
-  const config = /^(pubnet_locked|rpc_required|invalid_network)[: ]/.exec(err.message)?.[1];
+  const config = CONFIG_MESSAGE.exec(err.message)?.[1];
   if (config) return explain(config as ExplanationCode, {});
   // The card is whichever account the host says failed authentication.
   const card = FAILED_ACCOUNT.exec(err.message)?.[1];

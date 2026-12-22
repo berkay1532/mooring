@@ -21,6 +21,14 @@ export { precheck } from "./precheck.js";
 export type { PaymentTerms } from "./precheck.js";
 export { readCardInfo, readMerchants } from "./card.js";
 export type { CardInfo, CardPolicy, CardState } from "./card.js";
+export {
+  EXPLORER_BY_NETWORK,
+  FACILITATOR_BY_NETWORK,
+  PubnetLocked,
+  USDC_BY_NETWORK,
+  resolveNetwork,
+} from "./network.js";
+export type { NetworkConfig } from "./network.js";
 export { CardExactStellarScheme } from "./scheme.js";
 export type { CardSchemeOptions, StellarNetwork } from "./scheme.js";
 export { createMooringClient, createMooringFetch, getSettlement } from "./client.js";

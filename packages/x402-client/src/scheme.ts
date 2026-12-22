@@ -6,13 +6,12 @@ import type {
 } from "@x402/core/types";
 import {
   findDefaultAsset,
-  getNetworkPassphrase,
-  getRpcUrl,
   validateStellarAssetAddress,
   validateStellarDestinationAddress,
 } from "@x402/stellar";
 import { CardPolicyDenied, PaymentError } from "./denial.js";
 import { denialFromCard } from "./denial-from-sim.js";
+import { resolveNetwork } from "./network.js";
 import { signCardAuthEntries } from "./signer.js";
 import { assertSimulationOk, buildCardTransfer } from "./transfer.js";
 
@@ -51,8 +50,10 @@ export interface CardSchemeOptions {
   /** Agent keypair registered as the card's signer. */
   agent: Keypair;
   network: StellarNetwork;
-  /** Required on pubnet; optional on testnet. */
+  /** Required on pubnet (or `MOORING_RPC_URL`); optional on testnet. */
   rpcUrl?: string;
+  /** Unlocks `stellar:pubnet`, as `MOORING_ALLOW_PUBNET=1` does. */
+  allowPubnet?: boolean;
   /** Base URL of the Mooring app used in the allow link (default `DEFAULT_APP_URL`). */
   appUrl?: string;
   /** The (query-stripped) URL being paid for; lets a denial carry the allow link. */
@@ -93,8 +94,9 @@ export class CardExactStellarScheme implements SchemeNetworkClient {
     this.requestUrl = opts.requestUrl;
     this.onDenial = opts.onDenial;
     this.onPaymentError = opts.onPaymentError;
-    this.rpcUrl = getRpcUrl(opts.network, opts.rpcUrl ? { url: opts.rpcUrl } : undefined);
-    this.passphrase = getNetworkPassphrase(opts.network);
+    const net = resolveNetwork(opts);
+    this.rpcUrl = net.rpcUrl;
+    this.passphrase = net.passphrase;
   }
 
   /** Throws unless the requirements are an `exact` payment this client can make. */

@@ -5,6 +5,7 @@ import { chargeMethod } from "../src/mpp/schema.js";
 import { readCardInfo, readMerchants } from "../src/card.js";
 import { CardPolicyDenied, GuardDenied, PaymentError } from "../src/denial.js";
 import { MemoryGuard } from "../src/guard/memory.js";
+import { PubnetLocked } from "../src/network.js";
 import { verifyReceipt, type Receipt as MooringReceipt } from "../src/receipts.js";
 import { stubCardTransferRpc } from "./fixtures/assembled.js";
 import { PAY_TO, USDC_TESTNET, mppChallengeResponse } from "./fixtures/mpp-challenge.js";
@@ -51,6 +52,7 @@ vi.mock("../src/scheme.js", async (importOriginal) => ({
 }));
 
 const { pay } = await import("../src/pay.js");
+const { createMooringFetch } = await import("../src/client.js");
 type PayOptions = import("../src/pay.js").PayOptions;
 
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64");
@@ -1247,5 +1249,73 @@ describe("pay", () => {
       expect(result.receipt).toBeNull();
       expect(onReceipt).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("pay on stellar:pubnet", () => {
+  const PUBNET_USDC = "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75";
+  const RPC = "https://rpc.pubnet.test";
+  const pubnet = (fetch: typeof globalThis.fetch) => ({ ...opts(fetch), network: "stellar:pubnet" as const });
+  const mppPubnet = () => {
+    const challenge = Challenge.fromMethod(chargeMethod, {
+      secretKey: "test",
+      realm: "api.mooring.live",
+      request: {
+        amount: "10000",
+        currency: PUBNET_USDC,
+        recipient: PAY_TO,
+        methodDetails: { network: "stellar:pubnet", credentialTypes: ["transaction"] },
+      },
+    });
+    return new Response(null, { status: 402, headers: { "WWW-Authenticate": Challenge.serialize(challenge) } });
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv("MOORING_ALLOW_PUBNET", "");
+    vi.stubEnv("MOORING_RPC_URL", "");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    ["without the flag", { rpcUrl: RPC }, "pubnet_locked"],
+    ["without an RPC URL", { allowPubnet: true }, "rpc_required"],
+  ])("throws before any fetch %s", async (_name, extra, code) => {
+    const fetch = vi.fn();
+    const onPaymentError = vi.fn();
+
+    const err = await pay("http://api.test/weather", undefined, { ...pubnet(fetch), ...extra, onPaymentError }).catch(
+      (e) => e,
+    );
+
+    expect(err).toBeInstanceOf(PubnetLocked);
+    expect(err.code).toBe(code);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(onPaymentError).not.toHaveBeenCalled();
+  });
+
+  it("locks createMooringFetch too", async () => {
+    const fetch = vi.fn();
+    await expect(createMooringFetch(pubnet(fetch))("http://api.test/weather")).rejects.toBeInstanceOf(PubnetLocked);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the options", { allowPubnet: true, rpcUrl: RPC }, {}],
+    ["the environment", {}, { MOORING_ALLOW_PUBNET: "1", MOORING_RPC_URL: RPC }],
+  ])("pays an MPP charge in pubnet USDC when allowed by %s", async (_name, extra, env) => {
+    for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v as string);
+    stubMppRpc();
+    const fetch = scripted(mppPubnet, mppPaid);
+
+    const result = await pay("http://api.test/weather", undefined, {
+      ...pubnet(fetch),
+      ...extra,
+      precheck: false,
+    });
+
+    expect(result.protocol).toBe("mpp");
+    expect(result.settlement).toMatchObject({ asset: PUBNET_USDC, network: "stellar:pubnet", txHash: MPP_TX });
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 });
