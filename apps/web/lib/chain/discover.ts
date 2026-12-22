@@ -39,12 +39,16 @@ function entryKeyBase64(entry: unknown): string | null {
  * Failures are never read as "no card here": an RPC/network error rejects,
  * and so does a response that resolved without an `entries` array — an
  * absent card is an empty `entries`, never a missing one.
+ *
+ * Without a factory (a pubnet build) there is nothing to derive from, so the
+ * list is empty and nothing is probed.
  */
 export async function discoverCards(
   owner: string,
   { rpc, factory, passphrase, max = 32, batch = 8 }: DiscoverCardsOptions,
 ): Promise<string[]> {
   const found: string[] = [];
+  if (!factory) return found;
   let next = 0;
 
   while (next < max) {

@@ -1,7 +1,6 @@
 import type { Keypair } from "@stellar/stellar-sdk";
 import { decodePaymentResponseHeader, wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import type { PaymentRequirements } from "@x402/fetch";
-import { getNetworkPassphrase, getRpcUrl } from "@x402/stellar";
 import { readCardInfo, readMerchants } from "./card.js";
 import { cardDenialFromText } from "./denial-from-sim.js";
 import {
@@ -15,6 +14,7 @@ import {
   type DenialReason,
   type DenialStage,
 } from "./denial.js";
+import { resolveNetwork } from "./network.js";
 import { precheck } from "./precheck.js";
 import { reconcileSettlement } from "./reconcile.js";
 import { payRequest } from "./pay.js";
@@ -24,7 +24,10 @@ export interface MooringClientOptions {
   card: string;
   agent: Keypair;
   network: StellarNetwork;
+  /** Default: `MOORING_RPC_URL`, else the public testnet RPC; pubnet has no default. */
   rpcUrl?: string;
+  /** Unlocks `stellar:pubnet`, as `MOORING_ALLOW_PUBNET=1` does. */
+  allowPubnet?: boolean;
   /** Run the local policy pre-check before signing (default true). */
   precheck?: boolean;
   /** Base URL of the Mooring app used in the allow link on a denial (default `DEFAULT_APP_URL`). */
@@ -100,13 +103,13 @@ export function createMooringClient(
   requestUrl?: string,
   beforeSign?: BeforeSign,
 ): x402Client {
-  const rpcUrl = getRpcUrl(opts.network, opts.rpcUrl ? { url: opts.rpcUrl } : undefined);
-  const passphrase = getNetworkPassphrase(opts.network);
+  const { rpcUrl, passphrase } = resolveNetwork(opts);
   const scheme = new CardExactStellarScheme({
     card: opts.card,
     agent: opts.agent,
     network: opts.network,
-    rpcUrl: opts.rpcUrl,
+    rpcUrl,
+    allowPubnet: opts.allowPubnet,
     appUrl: opts.appUrl,
     requestUrl,
     // A failure raised inside the scheme (the card refusing the enforcing

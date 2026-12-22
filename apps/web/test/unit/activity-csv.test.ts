@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { insertDenial } from "../../lib/alerts/store";
 import { activityCsv } from "../../lib/indexer/csv";
 import { createIndexerHandlers, type IndexerHandlerDeps } from "../../lib/indexer/handlers";
-import { applyEvents, insertCard, markTick, setCursor, upsertLabel } from "../../lib/indexer/store";
+import { applyEvents, insertCard, listActivity, markTick, setCursor, upsertLabel } from "../../lib/indexer/store";
 import type { IndexedEvent } from "../../lib/indexer/types";
 import { testDb } from "../helpers/pglite";
 
@@ -123,6 +123,58 @@ describe("indexer/csv", () => {
       const lines = (await activityCsv(db, many, { includeDenials })).trimEnd().split("\r\n").slice(1);
       expect(lines.map((l) => Number(l.split(",")[6]))).toEqual(Array.from({ length: 450 }, (_, i) => i + 1));
     }
+  });
+
+  it("lists an event stored under both id forms once, in the feed and the CSV", async () => {
+    const twice = "CAJPWJBFBM6WMYZBRURA7VW3GKSLMHTHIIZIRFVFKUSAPWX4526YAHCJ";
+    await insertCard(db, { card: twice, owner: OWNER });
+    const pay = (id: string, tx: string | null, amount: string, ledger = 52) =>
+      db.query(
+        `insert into payments (event_id, card, direction, counterparty, amount, ledger, tx_hash, ts)
+         values ($1, $2, 'out', $3, $4, $5, $6, timestamptz '2026-12-01T00:00:00Z' + $5::int * interval '1 minute')`,
+        [id, twice, PAY_TO, amount, ledger, tx],
+      );
+    const emit = (id: string, kind: string, tx: string | null, payload: object, ledger = 51) =>
+      db.query(
+        `insert into card_events (event_id, card, kind, ledger, tx_hash, ts, payload)
+         values ($1, $2, $3, $4, $5, timestamptz '2026-12-01T00:00:00Z' + $4::int * interval '1 minute', $6)`,
+        [id, twice, kind, ledger, tx, JSON.stringify(payload)],
+      );
+    await emit("0100-0", "created", "t0", { owner: OWNER, card: twice }, 50);
+    await emit("se:0101-0", "created", "t0", { owner: OWNER, card: twice }, 50);
+    // One transaction adding two merchants: only the first has a second copy.
+    await emit("0200-0", "merchant_added", "t1", { merchant: PAY_TO });
+    await emit("se:0201-0", "merchant_added", "t1", { merchant: PAY_TO });
+    await emit("se:0201-1", "merchant_added", "t1", { merchant: OWNER });
+    await pay("0300-0", "t2", "10000");
+    await pay("se:0301-0", "t2", "10000");
+    // The import's hash is not resolved; the ledger and the terms still match.
+    await pay("0400-0", "t3", "20000", 53);
+    await pay("se:0401-0", null, "20000", 53);
+    // Not copies: another transaction, another amount, two RPC rows alike.
+    await pay("se:0501-0", "t5", "10000");
+    await pay("se:0301-1", "t2", "30000");
+    await pay("0600-0", "t6", "40000", 54);
+    await pay("0600-1", "t6", "40000", 54);
+
+    const ids = [
+      "0600-1", "0600-0", "0400-0", "se:0501-0", "se:0301-1", "0300-0", "se:0201-1", "0200-0", "0100-0",
+    ];
+    for (const includeDenials of [false, true]) {
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const page: Awaited<ReturnType<typeof listActivity>> = await listActivity(db, twice, { limit: 2, cursor, includeDenials });
+        seen.push(...page.items.map((i) => i.id));
+        cursor = page.nextCursor;
+      } while (cursor);
+      expect([...seen].sort()).toEqual([...ids].sort());
+      const lines = (await activityCsv(db, twice, { includeDenials })).trimEnd().split("\r\n").slice(1);
+      expect(lines).toHaveLength(ids.length);
+      expect(lines.filter((l) => l.includes(",created,"))).toHaveLength(1);
+    }
+    const stored = await db.query<{ n: number }>("select count(*)::int as n from payments where card = $1", [twice]);
+    expect(stored[0].n).toBe(8);
   });
 
   const download = (card = CARD) =>

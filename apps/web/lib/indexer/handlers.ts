@@ -64,8 +64,16 @@ export function createIndexerHandlers(deps: IndexerHandlerDeps) {
   const enabled = deps.enabled ?? hasDatabase;
   const freshnessMs = deps.freshnessMs ?? 20_000;
 
-  function gate(req: Request): Response | null {
+  /** 503 when there is nothing to index: a pubnet build has no factory, or there is no database. */
+  function unavailable(): Response | null {
+    if (!deps.tick.factory) return json({ error: "no_factory" }, 503, NO_STORE);
     if (!enabled()) return json({ error: "no_database" }, 503, NO_STORE);
+    return null;
+  }
+
+  function gate(req: Request): Response | null {
+    const off = unavailable();
+    if (off) return off;
     if (!deps.limiter.take(clientKey(req))) return json({ error: "rate_limited" }, 429, { ...NO_STORE, "retry-after": "60" });
     return null;
   }
@@ -250,7 +258,8 @@ export function createIndexerHandlers(deps: IndexerHandlerDeps) {
 
     /** GET /api/indexer/tick — cron / admin. */
     async tick(req: Request): Promise<Response> {
-      if (!enabled()) return json({ error: "no_database" }, 503, NO_STORE);
+      const off = unavailable();
+      if (off) return off;
       const auth = req.headers.get("authorization") ?? "";
       if (!deps.cronSecret || auth !== `Bearer ${deps.cronSecret}`) return json({ error: "unauthorized" }, 401, NO_STORE);
       const r = await tick({ ...deps.tick, sql: deps.sql() }, deps.cronTick ?? { budgetMs: 60_000, maxPages: 60 });

@@ -105,7 +105,7 @@ so a caller can treat `CardPolicyDenied` as a policy decision without checking a
 | Stage | How it is detected | What the client throws | Reached the network? | Retryable |
 |---|---|---|---|---|
 | `precheck` | local mirror of the policy over `info()` + `merchants()`, before signing | `CardPolicyDenied(reason, "precheck")` | two read-only simulations, nothing signed | Not automatically. The card must change (owner action, funding, or the budget period rolling over) before the same payment can succeed. |
-| `simulate` | the client's own **enforcing** simulation runs the card's `__check_auth`; the host diagnostic `["failed account authentication with error", <card>, Error(Contract, #N)]` names the code | `CardPolicyDenied(reason, "simulate", { contractError })` | no — the payload never leaves the process, no fee is paid | Not automatically. This is the card's own verdict. |
+| `simulate` | the client's own **enforcing** simulation runs the card's `__check_auth`; the host diagnostic `["failed account authentication with error", <card>, Error(Contract, #N)]`, read from the simulation's diagnostic events (or from the error text, where an RPC repeats them), names the code | `CardPolicyDenied(reason, "simulate", { contractError })` | no — the payload never leaves the process, no fee is paid | Not automatically. This is the card's own verdict. |
 | `verify` | the facilitator answered the paid request with another 402; the client re-evaluates the card and parses any contract error out of the response | `CardPolicyDenied(reason, "verify", { contractError?, detail })` | yes — the payload reached the facilitator; nothing was submitted on-chain | Not automatically. |
 | `settle` | the settlement response came back `success: false`; the facilitator did not observe success within its window, so the client reconciles the hash against the RPC before deciding, and reports a denial only for a transaction the ledger actually rejected whose diagnostics name the card | `CardPolicyDenied(reason, "settle", { contractError?, detail: "… tx=<hash>" })` | yes — a transaction was submitted and failed | Not automatically. This is the concurrency case (see Known limits); whether a caller re-tries is the caller's decision, made once it knows the reason. |
 
@@ -127,6 +127,13 @@ Reasons (`DenialReason`):
 | `wrong_token` | — | the 402 asks for an asset that is not the card's token (pre-check only) |
 | `insufficient_balance` | — | the card's USDC balance is below the amount (pre-check only) |
 | `unknown` | — | the card refused, but the client could not read *which* rule — it is not a policy verdict, only an unclassified one. It covers a card that could not be read at pre-check, a facilitator `simulation_failed` the re-run pre-check no longer explains (typically a race), and an on-chain failure whose diagnostics do not name the card. |
+
+One refusal by the facilitator has its own code in [`explainDenial`](#explaining-a-refusal). It is a
+`PaymentError` (`rejected`), not a `CardPolicyDenied`:
+
+| Code | Card error | Meaning |
+|---|---|---|
+| `fee_ceiling` | — | the transaction needs more resource fee than the facilitator sponsors (`…_fee_exceeds_maximum`), usually storage rent; retry `later`, after an agent-paid MPP payment or an owner `stellar contract restore`/`extend` of both the card instance and the shared card code (see [Known limits](#known-limits)) |
 
 ### Allowing a merchant from a denial
 
@@ -260,6 +267,7 @@ Options:
 | `agent` | — | `Keypair` of the card's registered signer |
 | `network` | — | `"stellar:testnet"` or `"stellar:pubnet"` |
 | `rpcUrl` | testnet default; **required** on pubnet | RPC endpoint |
+| `allowPubnet` | `false` | unlocks `stellar:pubnet` (see [Network gate and preflight](#network-gate-and-preflight)) |
 | `precheck` | `true` | run the local policy mirror before signing |
 | `onDenial` | — | called with the `CardPolicyDenied` at every stage |
 | `onPaymentError` | — | called with the `PaymentError` for every non-policy failure |
@@ -301,6 +309,48 @@ one. A local guard refusal also exits **2**, with `refused before signing: …` 
 `agent_unfunded` exits **1**. `--no-precheck` skips the local mirror (the card still
 enforces); `--agent-secret-env <NAME>` reads the secret from a different env var; `--network` and
 `--rpc` select the network.
+
+## Network gate and preflight
+
+`stellar:pubnet` is locked until the audit. It needs **both** an unlock and an explicit RPC URL:
+
+| Entry point | Unlock | RPC |
+|---|---|---|
+| Library | `allowPubnet: true`, or `MOORING_ALLOW_PUBNET=1` | `rpcUrl` (`resolveNetwork` also reads `MOORING_RPC_URL`) |
+| CLI | `--allow-pubnet`, or `MOORING_ALLOW_PUBNET=1` | `--rpc`, or `MOORING_RPC_URL` |
+| MCP server, agent kit | `MOORING_ALLOW_PUBNET=1` | `MOORING_RPC_URL` |
+| Web app build | `NEXT_PUBLIC_ALLOW_PUBNET=1` | `NEXT_PUBLIC_RPC_URL` |
+
+The two refusals, as the client and CLI print them:
+
+```
+pubnet_locked: stellar:pubnet is behind a flag until the audit: set MOORING_ALLOW_PUBNET=1. There is no Mooring factory on pubnet; cards cannot be created there yet.
+rpc_required: stellar:pubnet needs an RPC URL (--rpc or MOORING_RPC_URL); pick a provider from developers.stellar.org/docs/data/apis/rpc/providers
+```
+
+Unlocking does not deploy anything: there is no Mooring factory on pubnet, and `KNOWN_DEPLOYMENTS`
+is testnet-only. The steps a deployment would take are drafted in
+[mainnet-runbook.md](mainnet-runbook.md).
+
+`mooring preflight` reports on a network and, optionally, on one card's payment:
+
+```sh
+AGENT_SECRET=… mooring preflight --card C… --merchant G… --amount 0.001
+mooring preflight --network stellar:pubnet --allow-pubnet --rpc https://your-pubnet-rpc.example
+```
+
+It checks RPC health, the latest ledger, protocol version and inclusion fee; the network's USDC
+contract (`name`, `symbol`, `decimals`); the facilitator's `/supported`; and, with `--card`, the
+local policy check and a simulation of the transfer. It **never submits a transaction**.
+
+- **With an agent key** (enforcing), the authorization is signed and simulated, so the card's
+  `__check_auth` runs: the report shows a refusal, or the resource fee and a fee estimate. Only this
+  figure is comparable with the testnet measurements of 33 926 (1 merchant) and 49 380
+  (32 merchants) stroops.
+- **Without one**, the unsigned flow section is not a fee estimate, and a refusal by the card cannot
+  be observed.
+
+Options and exit codes are in the [CLI README](../packages/cli/README.md#preflight).
 
 ## Facilitator constraints the card honors
 
@@ -418,7 +468,9 @@ Until it lands, an MPP seller built on the stock server will refuse a card.
   `transaction was not accepted: …`); then the error's `transaction` and the receipt's `txHash`
   carry the hash for reconciliation. The card may have been debited; reconcile before retrying.
 - `sequence_conflict`: an agent-paid credential carries the agent account's next sequence number
-  and it moved. Nothing was applied, so `pay()` retries **once** from a fresh credential.
+  and it moved. Nothing was applied, so `pay()` retries **once** from a fresh credential. This holds
+  only when the seller answers `402` with the bad-sequence text (`tx_bad_seq` / `txBAD_SEQ`), or the
+  client's own simulation reports it; the same text under any other status is `unconfirmed`.
   Agent-paid MPP payments are serialized per agent key within one process, inside `pay()`; if you drive the lower-level
   charge method yourself, run them one at a time.
 
@@ -538,6 +590,22 @@ not reported.
   addresses, but a Soroban `Address` does not exist for them: building the transfer throws
   `Unsupported address type`. A card pays `G…` and `C…` destinations only — which is also all the
   card's allowlist can hold.
+- **About every 30 days (and about 6 days after a restore), one call cannot go over x402.** The card's instance and the card code each
+  have a TTL, and the code entry is shared by every card. A call extends an entry only when that entry
+  has less than 17 280 ledgers (≈1 day) left, then to 518 400 (≈30 days), and the transfer that does
+  it carries the rent. The first call from any card after the shared code crosses the threshold pays
+  the most, so this is not limited to idle cards; an earlier call extends nothing. An entry left unused
+  until its TTL runs out is archived, and restoring it costs rent in the same way. The facilitator
+  sponsors x402 fees and refuses this one:
+  `payment rejected: invalid_exact_stellar_payload_fee_exceeds_maximum`, which `explainDenial` reports
+  as `fee_ceiling`. Nothing was submitted and the card was not debited; retrying over x402 fails the
+  same way. **Fix:** make one agent-paid MPP payment, or have the owner restore or extend both
+  the card instance (`stellar contract restore`/`extend --id C…`) and the shared card code
+  (`--wasm-hash`), then retry; `stellar ledger entry fetch` shows both TTLs. Whoever pays needs the XLM: ≈24.45 XLM of rent on testnet
+  in tx `03696f9df6ce41de54e75e82c83befcd3aa1511d43b2d0172c59d207f7b77be7`, which restored both
+  entries; it varies with entry size, ledgers and ledger prices. Check both TTLs with
+  `stellar ledger entry fetch` ([commands](mainnet-runbook.md#9-monitoring)), and the fee with
+  `mooring preflight --card`. Details: [mainnet-runbook.md](mainnet-runbook.md#the-fee-ceiling-and-card-ttl).
 - **Testnet only.** Not audited, not on mainnet. Testnet resets quarterly; re-run
   `scripts/testnet/deploy.sh` afterwards.
 

@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PubnetLocked, USDC_BY_NETWORK } from "@mooring-live/x402-client";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import { configFromEnv } from "../src/config.js";
@@ -25,8 +26,14 @@ describe("configFromEnv", () => {
     expect(configFromEnv(base, HOME)).toEqual({
       card: CARD,
       agentSecret: undefined,
-      network: "stellar:testnet",
-      rpcUrl: undefined,
+      network: {
+        network: "stellar:testnet",
+        passphrase: "Test SDF Network ; September 2015",
+        rpcUrl: "https://soroban-testnet.stellar.org",
+        usdc: USDC_BY_NETWORK["stellar:testnet"],
+        facilitatorUrl: "https://channels.openzeppelin.com/x402/testnet",
+        explorerBase: "https://stellar.expert/explorer/testnet",
+      },
       appUrl: "https://app.mooring.live",
       stateDir: path.join(HOME, ".mooring"),
       // Base units: the default daily cap of 1 USDC.
@@ -50,7 +57,7 @@ describe("configFromEnv", () => {
     );
     expect(cfg).toMatchObject({
       agentSecret: SECRET,
-      rpcUrl: "https://rpc.example.com",
+      network: { rpcUrl: "https://rpc.example.com" },
       appUrl: "http://localhost:3000",
       stateDir: "/state",
       reportDenials: false,
@@ -112,10 +119,21 @@ describe("configFromEnv", () => {
 
   it("locks pubnet behind the flag and an RPC URL", () => {
     const pubnet = { ...base, MOORING_NETWORK: "stellar:pubnet" };
-    expect(failure({ ...base, MOORING_NETWORK: "mainnet" })).toMatch(/^invalid_network: /);
-    expect(failure(pubnet)).toMatch(/^pubnet_locked: /);
-    expect(failure({ ...pubnet, MOORING_ALLOW_PUBNET: "1" })).toMatch(/^rpc_required: /);
+    expect(failure({ ...base, MOORING_NETWORK: "mainnet" })).toBe(new PubnetLocked("invalid_network").message);
+    expect(failure(pubnet)).toBe(
+      "pubnet_locked: stellar:pubnet is behind a flag until the audit: set MOORING_ALLOW_PUBNET=1. " +
+        "There is no Mooring factory on pubnet; cards cannot be created there yet.",
+    );
+    expect(failure({ ...pubnet, MOORING_ALLOW_PUBNET: "1" })).toBe(new PubnetLocked("rpc_required").message);
     const cfg = configFromEnv({ ...pubnet, MOORING_ALLOW_PUBNET: "1", MOORING_RPC_URL: "https://rpc.example.com" }, HOME);
-    expect(cfg).toMatchObject({ network: "stellar:pubnet", allowPubnet: true });
+    expect(cfg).toMatchObject({
+      network: {
+        network: "stellar:pubnet",
+        rpcUrl: "https://rpc.example.com",
+        passphrase: "Public Global Stellar Network ; September 2015",
+        usdc: USDC_BY_NETWORK["stellar:pubnet"],
+      },
+      allowPubnet: true,
+    });
   });
 });

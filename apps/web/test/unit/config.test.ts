@@ -58,6 +58,82 @@ describe("config", () => {
     }).rejects.toThrow(/Missing NEXT_PUBLIC_FACTORY_ADDRESS/);
   });
 
+  describe("network gate", () => {
+    const PUBNET_ENV = {
+      NEXT_PUBLIC_STELLAR_NETWORK: "stellar:pubnet",
+      NEXT_PUBLIC_RPC_URL: "https://rpc.example.com",
+      NEXT_PUBLIC_NETWORK_PASSPHRASE: "Public Global Stellar Network ; September 2015",
+      NEXT_PUBLIC_FACTORY_ADDRESS: "",
+      NEXT_PUBLIC_USDC_SAC: "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+      NEXT_PUBLIC_CARD_WASM_HASH: "ab".repeat(32),
+    };
+    const TESTNET_SET = {
+      network: REQUIRED_ENV.NEXT_PUBLIC_STELLAR_NETWORK,
+      rpcUrl: REQUIRED_ENV.NEXT_PUBLIC_RPC_URL,
+      networkPassphrase: REQUIRED_ENV.NEXT_PUBLIC_NETWORK_PASSPHRASE,
+      factory: REQUIRED_ENV.NEXT_PUBLIC_FACTORY_ADDRESS,
+      usdc: REQUIRED_ENV.NEXT_PUBLIC_USDC_SAC,
+      cardWasmHash: REQUIRED_ENV.NEXT_PUBLIC_CARD_WASM_HASH,
+    };
+
+    it("has no warning on testnet, flag or not", async () => {
+      process.env.NEXT_PUBLIC_ALLOW_PUBNET = "1";
+      const { config } = await import("../../lib/config");
+      expect(config).toMatchObject(TESTNET_SET);
+      expect(config.networkWarning).toBeUndefined();
+    });
+
+    it.each([undefined, "", "0", "true"])("falls back to the whole testnet set for pubnet with the flag at %j", async (flag) => {
+      Object.assign(process.env, PUBNET_ENV);
+      if (flag === undefined) delete process.env.NEXT_PUBLIC_ALLOW_PUBNET;
+      else process.env.NEXT_PUBLIC_ALLOW_PUBNET = flag;
+      const { config } = await import("../../lib/config");
+      expect(config).toMatchObject(TESTNET_SET);
+      expect(config.networkWarning).toContain("NEXT_PUBLIC_ALLOW_PUBNET=1");
+      expect(config.networkWarning).not.toContain("\n");
+    });
+
+    it("falls back to the whole testnet set for an unknown network, even with the flag", async () => {
+      Object.assign(process.env, PUBNET_ENV, { NEXT_PUBLIC_STELLAR_NETWORK: "mainnet", NEXT_PUBLIC_ALLOW_PUBNET: "1" });
+      const { config } = await import("../../lib/config");
+      expect(config).toMatchObject(TESTNET_SET);
+      expect(config.networkWarning).toContain("NEXT_PUBLIC_STELLAR_NETWORK");
+    });
+
+    it("takes the pubnet values with the flag, and allows an empty factory", async () => {
+      Object.assign(process.env, PUBNET_ENV, { NEXT_PUBLIC_ALLOW_PUBNET: "1" });
+      const { config } = await import("../../lib/config");
+      expect(config).toMatchObject({
+        network: "stellar:pubnet",
+        rpcUrl: PUBNET_ENV.NEXT_PUBLIC_RPC_URL,
+        networkPassphrase: PUBNET_ENV.NEXT_PUBLIC_NETWORK_PASSPHRASE,
+        factory: "",
+        usdc: PUBNET_ENV.NEXT_PUBLIC_USDC_SAC,
+        cardWasmHash: PUBNET_ENV.NEXT_PUBLIC_CARD_WASM_HASH,
+      });
+      expect(config.networkWarning).toBeUndefined();
+    });
+
+    it("still requires an RPC URL on pubnet", async () => {
+      Object.assign(process.env, PUBNET_ENV, { NEXT_PUBLIC_ALLOW_PUBNET: "1", NEXT_PUBLIC_RPC_URL: "" });
+      await expect(import("../../lib/config")).rejects.toThrow(/Missing NEXT_PUBLIC_RPC_URL/);
+    });
+
+    it("falls back to the same testnet deployment .env.example names", async () => {
+      const { readFileSync } = await import("node:fs");
+      const { resolve } = await import("node:path");
+      const example = readFileSync(resolve(process.cwd(), ".env.example"), "utf8");
+      Object.assign(process.env, PUBNET_ENV);
+      delete process.env.NEXT_PUBLIC_ALLOW_PUBNET;
+      const { config } = await import("../../lib/config");
+      expect(example).toContain(`NEXT_PUBLIC_FACTORY_ADDRESS=${config.factory}\n`);
+      expect(example).toContain(`NEXT_PUBLIC_USDC_SAC=${config.usdc}\n`);
+      expect(example).toContain(`NEXT_PUBLIC_CARD_WASM_HASH=${config.cardWasmHash}\n`);
+      expect(example).toContain(`NEXT_PUBLIC_RPC_URL=${config.rpcUrl}\n`);
+      expect(example).toContain(`NEXT_PUBLIC_NETWORK_PASSPHRASE="${config.networkPassphrase}"\n`);
+    });
+  });
+
   /**
    * A regression guard for the production bug in Task 10: `lib/config.ts`
    * read `process.env[name]` dynamically, which Next cannot inline — the
@@ -77,7 +153,7 @@ describe("config", () => {
     expect(source).not.toMatch(/process\.env\s*\[/);
     expect(source).not.toMatch(/const\s*\{[^}]*\}\s*=\s*process\.env/);
 
-    for (const name of Object.keys(REQUIRED_ENV)) {
+    for (const name of [...Object.keys(REQUIRED_ENV), "NEXT_PUBLIC_ALLOW_PUBNET"]) {
       expect(source).toContain(`process.env.${name}`);
     }
     expect(source).toContain("process.env.NODE_ENV");

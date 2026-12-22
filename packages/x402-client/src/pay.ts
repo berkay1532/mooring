@@ -11,12 +11,12 @@ import {
   stripQuery,
 } from "./denial.js";
 import { SELLER_REFUSAL_MARKER, classifySellerRefusal } from "./denial-from-sim.js";
-import { deploymentFor } from "./deployments.js";
 import { formatUsdc } from "./guard/config.js";
 import type { Guard, GuardTerms, Reservation } from "./guard/types.js";
 import { withAgentLock } from "./mpp/agent-lock.js";
 import { cardChargeMethod, isSequenceConflict, isSequenceConflictError, sequenceConflict } from "./mpp/charge.js";
 import { detectProtocol, selectChargeChallenge } from "./mpp/detect.js";
+import { resolveNetwork } from "./network.js";
 import type { ChargeRequest } from "./mpp/schema.js";
 import { receiptId, signReceipt, type Receipt } from "./receipts.js";
 
@@ -36,7 +36,7 @@ const REPORT_TIMEOUT_MS = 3_000;
 export interface PayOptions extends MooringClientOptions {
   /** The transport (default `globalThis.fetch`). */
   fetch?: typeof globalThis.fetch;
-  /** The USDC SAC address MPP charges must be in (default: the network's Mooring deployment). */
+  /** The USDC SAC address MPP charges must be in (default: the network's USDC). */
   usdc?: string;
   /**
    * Local caps and stop switch, decided before the agent key signs anything.
@@ -58,6 +58,9 @@ export interface PayOptions extends MooringClientOptions {
    */
   report?: ReportOptions | false;
 }
+
+/** Internal: the options after `resolveNetwork` filled in what the caller left out. */
+type ResolvedPayOptions = PayOptions & Required<Pick<PayOptions, "network" | "rpcUrl" | "usdc">>;
 
 export interface PayResult {
   response: Response;
@@ -88,7 +91,8 @@ export interface PayResult {
  * request failing in transit is `unconfirmed` (the payment may have been
  * settled). Errors that are not payment outcomes (the transport failing on
  * the first, unpaid request, an RPC the card cannot reach while signing)
- * propagate unchanged.
+ * propagate unchanged. A network the client refuses (`stellar:pubnet` without
+ * its flag or an RPC URL) rejects with `PubnetLocked` before any request.
  */
 export function pay(url: string | URL, init: RequestInit | undefined, opts: PayOptions): Promise<PayResult> {
   return payRequest(url, init, opts);
@@ -98,8 +102,11 @@ export function pay(url: string | URL, init: RequestInit | undefined, opts: PayO
 export async function payRequest(
   input: RequestInfo | URL,
   init: RequestInit | undefined,
-  opts: PayOptions,
+  given: PayOptions,
 ): Promise<PayResult> {
+  // Before any request: a network the client refuses is never talked to.
+  const { network, rpcUrl, usdc } = resolveNetwork(given);
+  const opts: ResolvedPayOptions = { ...given, network, rpcUrl, usdc };
   const transport = opts.fetch ?? globalThis.fetch;
   // Only an absolute http(s) URL can become an allow link; anything else
   // (a relative path, another scheme) is left off the denial entirely. Read
@@ -366,12 +373,13 @@ function sellerRefusal(body: string, challenge: string): { text: string; line: s
 
 /**
  * Pays an MPP charge. A `sequence_conflict` (the agent account's sequence
- * moved under an unsponsored payment: `txBAD_SEQ` from the simulation or the
- * seller) means the transaction was not applied, so the payment is retried
- * once from a fresh credential under the same reservation.
+ * moved under an unsponsored payment: `txBAD_SEQ` from the simulation, or from
+ * the seller in a 402) means the transaction was not applied, so the payment is
+ * retried once from a fresh credential under the same reservation. The same
+ * text under any other status is `unconfirmed`.
  */
 async function payMpp(
-  opts: PayOptions,
+  opts: ResolvedPayOptions,
   transport: typeof globalThis.fetch,
   request: Request,
   first: Response,
@@ -386,10 +394,11 @@ async function payMpp(
         agent: opts.agent,
         network: opts.network,
         rpcUrl: opts.rpcUrl,
+        allowPubnet: opts.allowPubnet,
         appUrl: opts.appUrl,
         requestUrl,
         precheck: opts.precheck,
-        usdc: opts.usdc ?? deploymentFor(opts.network).usdc,
+        usdc: opts.usdc,
         onDenial: opts.onDenial,
         // A sequence conflict may be retried; it is reported once, below,
         // only when it is the outcome.
@@ -429,12 +438,19 @@ async function payMpp(
       // Read from a clone, so the caller's response keeps its body.
       const body = await response.clone().text().catch(() => "");
       const challenge = response.headers.get("WWW-Authenticate") ?? "";
-      if (isSequenceConflict(`${body}\n${challenge}`)) {
+      const badSequence = isSequenceConflict(`${body}\n${challenge}`);
+      if (badSequence && response.status === 402) {
         // Not applied: the network refused the sequence, nothing was spent.
         throw sequenceConflict(`seller answered ${response.status}`);
       }
       const refusal = sellerRefusal(body, challenge);
-      if (refusal.text.includes(SELLER_REFUSAL_MARKER)) {
+      if (badSequence) {
+        // Only a 402 asks for payment again. Under any other status the text
+        // does not prove that this payment was not applied (a seller that
+        // broadcast twice sees it for the second attempt), so it is
+        // unconfirmed below: not retried, and counted as spent.
+        sellerSaid = refusal.line;
+      } else if (refusal.text.includes(SELLER_REFUSAL_MARKER)) {
         // The seller refused the credential at verification.
         const denial = classifySellerRefusal(refusal.text, {
           card: opts.card,

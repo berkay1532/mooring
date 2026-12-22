@@ -49,7 +49,9 @@ The card-aware verifier accepts a payment only when all of the following hold:
    Every auth entry is an address credential with no sub-invocations; one by `from` covers exactly
    this transfer.
 5. **Bounded auth window.** Each auth entry expires after the latest ledger and at most **120
-   ledgers** (about 10 minutes) ahead of it. Signatures of `G...` authorizers are checked locally.
+   ledgers** (about 10 minutes) ahead of it. Every entry's signature is checked locally, except
+   the entry of a paying contract (`C...`) itself, whose `__check_auth` runs in the simulation below;
+   an entry of any other contract is refused.
 6. **Enforcing simulation, then broadcast.** The envelope is simulated in enforce mode, so a
    card's `__check_auth` runs and its refusal (budget, allowlist, expiry, frozen) surfaces as the
    402 reason. Only then is it broadcast, and the seller waits for the transaction to reach
@@ -66,7 +68,7 @@ The card-aware verifier accepts a payment only when all of the following hold:
 
 | Variable | Meaning | Example shape | Required | Default |
 |---|---|---|---|---|
-| `STELLAR_NETWORK` | CAIP-2 network | `stellar:testnet` | no | `stellar:testnet` (`stellar:pubnet` accepted, not used yet) |
+| `STELLAR_NETWORK` | CAIP-2 network | `stellar:testnet` | no | `stellar:testnet` (`stellar:pubnet` accepted; see [Pubnet](#pubnet)) |
 | `SELLER_PAY_TO` | Account (`G...`) or contract (`C...`) paid for both routes | `G...` (56 chars) | yes | none |
 | `OZ_API_KEY` | API key for the OZ Channels facilitator (generate at https://channels.openzeppelin.com/testnet/gen) | opaque string | yes | none |
 | `FACILITATOR_URL` | x402 facilitator base URL | `https://...` | no on testnet, yes on pubnet | `https://channels.openzeppelin.com/x402/testnet` |
@@ -74,6 +76,20 @@ The card-aware verifier accepts a payment only when all of the following hold:
 | `SOROBAN_RPC_URL` | Soroban RPC used by the MPP charge to simulate and broadcast | `https://...` | no on testnet, yes on pubnet | the `@x402/stellar` default on testnet; none on pubnet |
 
 Never commit real values. `apps/seller/.env.example` lists the names with empty values.
+
+### Pubnet
+
+The seller has not been run on mainnet; see [mainnet-runbook.md](mainnet-runbook.md). A pubnet
+deployment sets:
+
+| Variable | Value |
+|---|---|
+| `STELLAR_NETWORK` | `stellar:pubnet` |
+| `FACILITATOR_URL` | `https://channels.openzeppelin.com/x402` (required: no default) |
+| `OZ_API_KEY` | a mainnet key; the testnet key is separate |
+| `SOROBAN_RPC_URL` | a mainnet RPC (required: no default) |
+| `SELLER_PAY_TO` | a mainnet address; a `G…` account needs a USDC trustline |
+| `MPP_SECRET_KEY` | a new value, not the testnet one |
 
 ## Run locally
 

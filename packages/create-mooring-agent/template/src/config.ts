@@ -1,32 +1,25 @@
-import { Networks } from "@stellar/stellar-sdk";
-import type { StellarNetwork } from "@mooring-live/x402-client";
+import { resolveNetwork, type NetworkConfig, type StellarNetwork } from "@mooring-live/x402-client";
 
-/** The settings `.env` provides; a missing required one exits with its name. */
+/**
+ * The settings `.env` provides; a refused one exits with the reason.
+ * stellar:pubnet needs both MOORING_ALLOW_PUBNET=1 and MOORING_RPC_URL.
+ */
 export function readEnv(): {
   network: StellarNetwork;
-  rpcUrl: string | undefined;
+  /** MOORING_RPC_URL, else the public testnet RPC. */
+  rpcUrl: string;
   passphrase: string;
   /** Whether a denied payment's signed receipt is sent to the Mooring app. */
   reportDenials: boolean;
 } {
-  const network = (process.env.MOORING_NETWORK?.trim() || "stellar:testnet") as StellarNetwork;
-  if (network !== "stellar:testnet" && network !== "stellar:pubnet") {
-    fail(`MOORING_NETWORK must be stellar:testnet or stellar:pubnet (got ${network})`);
+  let net: NetworkConfig;
+  try {
+    net = resolveNetwork({ network: process.env.MOORING_NETWORK?.trim() || undefined });
+  } catch (err) {
+    fail(err instanceof Error ? err.message : String(err));
   }
-  const rpcUrl = process.env.MOORING_RPC_URL?.trim() || undefined;
-  if (network === "stellar:pubnet" && !rpcUrl) fail("MOORING_RPC_URL is required on stellar:pubnet");
   const reportDenials = process.env.MOORING_REPORT_DENIALS?.trim() !== "0";
-  return {
-    network,
-    rpcUrl,
-    passphrase: network === "stellar:pubnet" ? Networks.PUBLIC : Networks.TESTNET,
-    reportDenials,
-  };
-}
-
-/** The Soroban RPC to read the card through: MOORING_RPC_URL, else the network's public testnet RPC. */
-export function rpcUrlFor(rpcUrl: string | undefined): string {
-  return rpcUrl ?? "https://soroban-testnet.stellar.org";
+  return { network: net.network, rpcUrl: net.rpcUrl, passphrase: net.passphrase, reportDenials };
 }
 
 /** A required variable from `.env`. */

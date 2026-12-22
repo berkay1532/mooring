@@ -61,20 +61,23 @@ export function unsignedTransferEntry(
 /**
  * Stubs the RPC under a *real* `AssembledTransaction`: every simulation
  * succeeds and records the card's unsigned transfer entry, except that the
- * re-simulation after signing fails with `enforcingError` when one is given.
+ * re-simulation after signing fails with `enforcingError` when one is given,
+ * carrying `enforcingEvents` (base64 diagnostic events) as the RPC does.
  * `getAccount` returns sequence 5 for whichever account is asked for.
  *
  * Returns a `buildTransfer` that runs the real `buildCardTransfer` against
  * that RPC, and the spies so tests can see what was asked.
  */
-export function stubCardTransferRpc(opts: { enforcingError?: string } = {}) {
+export function stubCardTransferRpc(opts: { enforcingError?: string; enforcingEvents?: string[] } = {}) {
   let calls = 0;
   const simulate = vi
     .spyOn(rpc.Server.prototype as any, "_simulateTransaction")
     .mockImplementation(async (...args: unknown[]) => {
       calls += 1;
       const base = { id: String(calls), latestLedger: 1000, events: [] };
-      if (calls > 1 && opts.enforcingError) return { ...base, error: opts.enforcingError };
+      if (calls > 1 && opts.enforcingError) {
+        return { ...base, events: opts.enforcingEvents ?? [], error: opts.enforcingError };
+      }
       const tx = args[0] as { operations: Array<{ func: xdr.HostFunction }> };
       const invoke = (tx.operations[0]!.func as any).invokeContract as xdr.InvokeContractArgs;
       const [from, to, amount] = invoke.args.map((a) => scValToNative(a) as unknown);

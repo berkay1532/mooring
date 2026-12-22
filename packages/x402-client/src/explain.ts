@@ -18,6 +18,7 @@ export type ExplanationCode =
   | "seller_refused"
   | "agent_unfunded"
   | "sequence_conflict"
+  | "fee_ceiling"
   | "unconfirmed"
   | "not_payable"
   | "pubnet_locked"
@@ -157,6 +158,19 @@ const TABLE: Record<ExplanationCode, Entry> = {
     fix: "Pay again now, one payment at a time per agent key.",
     retry: "now",
   },
+  fee_ceiling: {
+    stage: "verify",
+    title: "The facilitator's fee ceiling was exceeded",
+    cause:
+      "The transaction needed more resource fee than the facilitator sponsors. Usually storage rent came due: " +
+      "the card instance or the shared card code entry was archived or dropped below its TTL threshold, and the " +
+      "restore or the 30-day extension is paid in the same transaction.",
+    fix:
+      "Make one agent-paid (MPP) payment from the card, or have the owner restore (`stellar contract restore`) " +
+      "or extend (`stellar contract extend`) both the card instance (`--id`) and the shared card code " +
+      "(`--wasm-hash`), then retry. `stellar ledger entry fetch` shows both TTLs.",
+    retry: "later",
+  },
   unconfirmed: {
     stage: "network",
     title: "The payment is unconfirmed",
@@ -215,6 +229,11 @@ const FAILED_ACCOUNT = /failed account authentication with error"?,\s*(C[A-Z2-7]
 const CARD_MESSAGE = /^(?:\w*(?:Error|Denied): )?card policy denied \((\w+)\) at (precheck|simulate|verify|settle)\b/;
 const GUARD_MESSAGE = /^(?:\w*(?:Error|Denied): )?guard refused \((\w+)\)(?: before signing: (.*))?/;
 const PAYMENT_MESSAGE = /^(?:\w*(?:Error|Denied): )?payment (unconfirmed|rejected)(?: \(tx (\w+)\))?(?:: (.*))?/;
+// `network.ts`'s `PubnetLocked` and the MCP server's refusals start with their code.
+const CONFIG_MESSAGE = /^(?:(?:\w*(?:Error|Denied)|PubnetLocked): )?(pubnet_locked|rpc_required|invalid_network)[: ]/;
+
+/** How a facilitator says the transaction costs more than it sponsors. */
+const FEE_CEILING = /fee[_ ]exceeds|exceeds the maximum/i;
 
 /** Causes that the detail adds nothing to: the table already says it all. */
 const FIXED_CAUSE: ReadonlySet<ExplanationCode> = new Set([
@@ -250,6 +269,7 @@ function paymentCode(detail: string): ExplanationCode | undefined {
   if (detail.startsWith("not_payable:")) return "not_payable";
   if (detail.startsWith("agent_unfunded")) return "agent_unfunded";
   if (detail.startsWith("sequence_conflict")) return "sequence_conflict";
+  if (FEE_CEILING.test(detail)) return "fee_ceiling";
   return undefined;
 }
 
@@ -295,7 +315,7 @@ function explainError(err: Error): Explanation {
   }
   const own = explainMessage(err.message);
   if (own) return own;
-  const config = /^(pubnet_locked|rpc_required|invalid_network)[: ]/.exec(err.message)?.[1];
+  const config = CONFIG_MESSAGE.exec(err.message)?.[1];
   if (config) return explain(config as ExplanationCode, {});
   // The card is whichever account the host says failed authentication.
   const card = FAILED_ACCOUNT.exec(err.message)?.[1];
@@ -306,7 +326,7 @@ function explainError(err: Error): Explanation {
     });
     if (denial) return explain(denial.reason, { stage: denial.stage });
   }
-  return explain("unknown", { detail: err.message });
+  return explain(FEE_CEILING.test(err.message) ? "fee_ceiling" : "unknown", { detail: err.message });
 }
 
 /**

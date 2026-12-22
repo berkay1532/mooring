@@ -684,3 +684,170 @@ The kit shares `~/.mooring` with the CLI: after it, `mooring guard` shows `Spent
 `mooring status --card CBI3…V7RY --json`: `period.spent` 40000 (0.004 USDC), `remaining` 9960000
 (0.996 USDC), `balance` 9950000 (0.995 USDC), `state` 0 (active), `allow_count` 2
 (`GBSV…ELYP`, `GAW3…LOIG`). Four settled payments, two refused before signing, 0.004 USDC spent.
+
+## Week 4 — MCP server, alerts, pubnet preflight (2026-12-22, Instaward #2 D1(c)/D2(c)/D3(c) evidence)
+
+Testnet unless stated otherwise. The card is the week-1 CLI card (`cli card`,
+`CBI3L3KLF63F2I72ZGHVC766JZCDPBCTLQVLP7X36G5MB3DVD62CV7RY`): budget 1 USDC per day, at most 0.25 per
+transaction, expires 2026-12-23T13:44:34Z, created 2026-11-23 by `mooring create` (salt 0), agent key
+`GASYAIZQLKZKVLD233MDOTKKBHCB2NGP46RL7TYP6DNPOYAERYWSKRRR`.
+
+### Setup
+
+- **Seller:** `apps/seller` run locally on `127.0.0.1:3002` against the real OZ Channels testnet
+  facilitator. Its pay-to, `GAW3KSJBGKNWH4LMUQRXBCSAUL4YUAF4LEHMONMDXFBMA3I524NXLOIG`, is on the card's
+  allowlist.
+- **Web app:** run **locally** (`next dev`, port 3000) against the **production indexer database**, with
+  `MOORING_RESOLVER_ALLOW_LOCAL=1` so that a webhook may point at `127.0.0.1`. The alert results below
+  are therefore from a local app, not from app.mooring.live.
+- **Webhook receiver:** local, on `127.0.0.1:3999`, verifying `X-Mooring-Signature`.
+- **MCP client:** the built `packages/mcp/dist/index.js` driven over stdio by a small script using
+  `@modelcontextprotocol/client`.
+
+### MCP over stdio
+
+`tools/list` returns four tools:
+
+| Tool | Annotations |
+|---|---|
+| `list_services` | `readOnlyHint` |
+| `card_status` | `readOnlyHint` |
+| `pay` | `destructiveHint`, `openWorldHint` |
+| `explain_denial` | `readOnlyHint` |
+
+- `card_status`: state `active`, balance 0.995 USDC, period budget 1 / spent 0, `maxPerTx` 0.25, 2
+  merchants, local daily cap 1.
+- `list_services`: 20 Rail402 testnet entries, 5 marked `allowed` for this card.
+
+The `pay` calls, in the order they ran:
+
+| # | Call | Result |
+|---|---|---|
+| 1 | x402 `http://127.0.0.1:3002/quote` | **Refused by the facilitator:** `invalid_exact_stellar_payload_fee_exceeds_maximum`, classified `unknown`, retry `later` (cause: see [Finding](#finding-the-ttl-rent-extension-and-the-facilitator-fee-ceiling)) |
+| 2 | MPP `http://127.0.0.1:3002/quote/mpp` | Settled, 0.001 USDC: [`03696f9d…7be7`](https://stellar.expert/explorer/testnet/tx/03696f9df6ce41de54e75e82c83befcd3aa1511d43b2d0172c59d207f7b77be7), receipt `e0ff4fc5361068d6be0b6f206d6e8e2d` |
+| 3 | x402 `https://try-cli-jukj.onrender.com/fortune` (Stellar Fortunes, 0.01 USDC, not on the allowlist) | Refused at `precheck`: `not_allowlisted`, retry `after_owner_action`; the signed denial report was POSTed to the app |
+| 4 | x402 `/quote`, retry | Settled, 0.001 USDC: [`e2f9d08a…2188`](https://stellar.expert/explorer/testnet/tx/e2f9d08a690c187365686a9ed4db5ec36920ebf995d38bac288fff5bb45f2188), receipt `54175a97b6cb54d760c2facec0f4a4e9` |
+
+The seller's body for call 4: `"Well begun is half done." — Aristotle`, `paidWith: "x402"`.
+
+The refusal (call 3), as returned to the agent:
+
+```json
+{ "ok": false, "denial": { "code": "not_allowlisted",
+  "title": "The merchant is not on the card's allowlist",
+  "fix": "Ask the card owner to allow this merchant.",
+  "retry": "after_owner_action", "stage": "precheck",
+  "fixUrl": "http://localhost:3000/allow?card=CBI3…V7RY&url=https%3A%2F%2Ftry-cli-jukj.onrender.com%2Ffortune" } }
+```
+
+`explain_denial {code: "not_allowlisted"}` returns the title, cause, fix and `retry` for that code.
+`explain_denial {text: "payment rejected: invalid_exact_stellar_payload_fee_exceeds_maximum"}` returned
+`unknown` at the time of this run. PR F (#35) added the code `fee_ceiling` for that text (retry
+`later`), with the cause and the way out.
+
+### Alerts
+
+- **Owner sign-in:** challenge signed with the owner key → `verify` 200, session cookie set.
+- **Settings saved for the card:** webhook `http://127.0.0.1:3999/hook`, threshold 0.0005 USDC, low
+  balance 0.5 USDC, refusals on, 80 % of period budget on. The webhook secret is shown once (64 hex
+  characters; not recorded here).
+- **Denial report:** stored as activity row `denial:06e3291718853749cafb079959021cf2` (kind `denied`,
+  reason `not_allowlisted`, amount 0.01, counterparty
+  `GBCKZHYGFWRS77UVZCOGTST55OL3HHXDSAYZRKPNBQGO5DXHSCBGRL7B`).
+
+Three webhooks reached the local receiver, each with a valid signature:
+
+| `X-Mooring-Event` | Delivery key | Alert log |
+|---|---|---|
+| `denial` (2 s after the refusal) | `denial:CBI3L3KLF63F2I72ZGHVC766JZCDPBCTLQVLP7X36G5MB3DVD62CV7RY:not_allowlisted:GBCKZHYGFWRS77UVZCOGTST55OL3HHXDSAYZRKPNBQGO5DXHSCBGRL7B:2026-12-22T01` | row 1, sent |
+| `threshold` (MPP payment, after a read-time tick) | `threshold:03696f9df6ce41de54e75e82c83befcd3aa1511d43b2d0172c59d207f7b77be7` | row 2, sent |
+| `threshold` (x402 retry, after a read-time tick) | `threshold:e2f9d08a690c187365686a9ed4db5ec36920ebf995d38bac288fff5bb45f2188` | row 3, sent |
+
+**CSV export** (owner session), 16 data rows, including the `denied` row. The export was taken before
+the x402 retry settled. Header:
+
+```
+ts,kind,amount_usdc,counterparty,merchant_name,tx_hash,ledger,details
+```
+
+In that file four events from 2026-11-23/24 (`created`, `funded`, `merchant_added` and one `payment`)
+appear twice each: the history import and the RPC path had stored them under two event ids. Since PR F
+(#35) the activity feed and the CSV list such an event once, and the import no longer inserts an
+event the RPC path has stored. The stored rows were not deleted.
+
+**E-mail channel:** not exercised. No Resend key was configured for this run; a real alert e-mail is
+owner-side pending.
+
+### Pubnet preflight
+
+`mooring preflight` only simulates; nothing was submitted.
+
+| | testnet, 0.001 USDC to `GAW3…LOIG` | testnet, 0.3 USDC (over `max_per_tx`) | pubnet, no card |
+|---|---|---|---|
+| RPC | public testnet | public testnet | `https://mainnet.sorobanrpc.com` |
+| Latest ledger (protocol 30) | 6 375 704 | 6 375 705 | 66 122 158 |
+| Inclusion fee p50 / p90 / max (stroops) | 100 / 100 / 200 | 100 / 100 / 200 | 200 / 200 / 202 |
+| USDC contract | `CBIE…DAMA` | `CBIE…DAMA` | `CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75` |
+| USDC name, decimals | `USDC:GBBD…LFLA5`, 7 | `USDC:GBBD…LFLA5`, 7 | `USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN`, 7 |
+| Facilitator (401 = key required) | `…/x402/testnet`, 401 in 60 ms | `…/x402/testnet`, 401 | `https://channels.openzeppelin.com/x402`, 401 in 85 ms |
+| Flow | enforcing: resource fee 17 229, estimate 17 329 stroops (0.0017329 XLM); auth signer = the card | enforcing: refused, local precheck `over_per_tx_cap`; no fee measured | skipped (no factory on pubnet); testnet figures 33 926 / 49 380 stroops quoted for comparison |
+| Exit code | 0 | 0 | 0 |
+
+The pubnet lock, without the flag and without an RPC URL (both exit 1):
+
+```
+pubnet_locked: stellar:pubnet is behind a flag until the audit: set MOORING_ALLOW_PUBNET=1. There is no Mooring factory on pubnet; cards cannot be created there yet.
+rpc_required: stellar:pubnet needs an RPC URL (--rpc or MOORING_RPC_URL); pick a provider from developers.stellar.org/docs/data/apis/rpc/providers
+```
+
+### Finding: the TTL rent extension and the facilitator fee ceiling
+
+Two ledger entries with a TTL each are behind a card payment: the card's instance, and the contract
+**code** entry, which every card shares. A call extends an entry only when that entry has less than
+about one day (17 280 ledgers) left, up to about 30 days (518 400 ledgers); an entry whose TTL ran out
+is archived and restored by the next call that uses it. Rent is charged for the ledgers added × entry
+size to the transaction that causes it, and the code is most of the size. Read from the testnet RPC:
+
+| Transaction | Charged | Of which rent (`rent_fee_charged`) |
+|---|---|---|
+| MPP payment, agent-paid [`03696f9d…7be7`](https://stellar.expert/explorer/testnet/tx/03696f9df6ce41de54e75e82c83befcd3aa1511d43b2d0172c59d207f7b77be7) | 244 497 251 stroops (≈24.45 XLM) | 244 457 280 (instance and shared code restored); non-refundable resource fee 39 265 |
+| Next payment, x402 [`e2f9d08a…2188`](https://stellar.expert/explorer/testnet/tx/e2f9d08a690c187365686a9ed4db5ec36920ebf995d38bac288fff5bb45f2188) | 12 315 stroops | 1 467 |
+
+The MPP transaction **restored** both entries: its `archived_soroban_entries` lists two footprint
+entries, and its result meta marks the card instance and the card code as restored, live until ledger
+6 496 567. That is the network's minimum persistent TTL (120 960 ledgers, ≈7 days) counted from ledger
+6 375 608, not the card's own 30-day extension.
+
+The x402 attempt made before the MPP payment was refused by the OZ facilitator
+(`invalid_exact_stellar_payload_fee_exceeds_maximum`, library default ceiling 50 000 stroops) because
+the facilitator would have had to sponsor that rent.
+
+Consequences:
+
+1. A payment that restores or extends these entries cannot go over x402. It needs an agent-paid MPP
+   payment, or the owner extending the entries beforehand (`stellar contract extend`).
+2. This is not an idle-card-only problem. About every 30 days the shared code entry, and each card's
+   instance, drops below the threshold, and the first call after that pays the extension; a call made
+   earlier extends nothing. An extension to 30 days covers more ledgers than this restore did and has
+   not been measured.
+3. A new or restored entry starts with ≈7 days, so a card not called in that window's last day can be archived (earlier calls extend nothing).
+
+Preflight shows the number before paying. Planned for v2, after the audit: keep the code entry alive
+from one operator-paid maintenance call and shorten the per-card extension, so that no payment carries
+the code rent. See also [`mainnet-runbook.md`](mainnet-runbook.md).
+
+The run also showed that refusals at the `simulate` stage were not classified by `pay()`: the RPC error
+is now only `HostError: Error(Auth, InvalidAction)` and the card's own error is in the diagnostic events.
+Since PR F (#35) `pay()` reads those events for x402 and MPP: such a refusal is a `CardPolicyDenied`
+at stage `simulate`, with the merchant, the amount and a `denied` receipt.
+
+### Owner-side pending
+
+- Resend account and domain; Vercel env `MOORING_AUTH_SECRET`, `RESEND_API_KEY`, `ALERT_FROM_EMAIL`,
+  `NEXT_PUBLIC_APP_URL`.
+- GitHub secret `CRON_SECRET` (5-minute tick workflow).
+- `npm publish`, in order: `@mooring-live/x402-client` 0.5.0 → `@mooring-live/cli` 0.5.0 →
+  `create-mooring-agent` 0.2.0 → `@mooring-live/mcp` 0.1.0.
+- Screenshot of a real alert e-mail; the Claude Code MCP run and the Loom recording.
+- From week 3: seller Vercel project and `api.mooring.live` CNAME, the upstream PR.
+- An MCP payment against the hosted seller.

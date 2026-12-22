@@ -128,12 +128,45 @@ export async function fillLabel(sql: SqlClient, card: string, readLabel: ReadLab
 }
 
 /**
+ * True when the RPC path already stored the on-chain event behind a
+ * stellar.expert one. The two sources number the same event differently, so the
+ * primary key cannot tell: the event is matched on its transaction, kind and
+ * terms (for a payment leg: counterparty and amount). A copy whose tx hash
+ * Horizon did not resolve is matched on the ledger alone — the RPC path stores
+ * whole ledgers.
+ */
+async function storedByRpc(
+  sql: SqlClient,
+  e: IndexedEvent,
+  row: { card: string; kind: CardEventKind } | { card: string; direction: "out" | "in"; counterparty: string; amount: string },
+): Promise<boolean> {
+  if (!e.eventId.startsWith("se:")) return false;
+  const rows =
+    "kind" in row
+      ? await sql.query(
+          `select 1 from card_events r
+            where r.card = $1 and r.ledger = $2 and r.event_id not like 'se:%'
+              and ($3::text is null or r.tx_hash = $3::text) and r.kind = $4 and r.payload = $5::jsonb limit 1`,
+          [row.card, e.ledger, e.txHash, row.kind, JSON.stringify(e.payload)],
+        )
+      : await sql.query(
+          `select 1 from payments r
+            where r.card = $1 and r.ledger = $2 and r.event_id not like 'se:%'
+              and ($3::text is null or r.tx_hash = $3::text)
+              and r.direction = $4 and r.counterparty = $5 and r.amount = $6::numeric limit 1`,
+          [row.card, e.ledger, e.txHash, row.direction, row.counterparty, row.amount],
+        );
+  return rows.length > 0;
+}
+
+/**
  * Applies normalised events in order. `created` inserts the card (only for the
  * configured factory); card kinds and transfers are stored only for known cards —
  * `known` is updated in place as cards appear, so a card created and funded in the
  * same page is handled. `written` counts the rows actually inserted and `payments`
  * lists the inserted payment rows; re-applied events appear in neither. `signerChanged`
- * lists the cards with a `signer_changed` event, re-applied or not.
+ * lists the cards with a `signer_changed` event, re-applied or not. A stellar.expert
+ * event the RPC path already stored is not inserted again (`storedByRpc`).
  */
 export async function applyEvents(
   sql: SqlClient,
@@ -159,6 +192,7 @@ export async function applyEvents(
       });
       if (opts.readLabel) await fillLabel(sql, card, opts.readLabel);
       known.add(card);
+      if (await storedByRpc(sql, e, { card, kind: "created" })) continue;
       const ins = await sql.query(
         `insert into card_events (event_id, card, kind, ledger, tx_hash, ts, payload)
          values ($1, $2, 'created', $3, $4, $5, $6) on conflict (event_id) do nothing returning event_id`,
@@ -176,6 +210,7 @@ export async function applyEvents(
       for (const [direction, card, counterparty] of legs) {
         const eventId = legs.length === 1 ? e.eventId : `${e.eventId}:${direction}`;
         const amount = String(e.payload.amount);
+        if (await storedByRpc(sql, e, { card, direction, counterparty, amount })) continue;
         const ins = await sql.query(
           `insert into payments (event_id, card, direction, counterparty, amount, ledger, tx_hash, ts)
            values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (event_id) do nothing returning event_id`,
@@ -207,16 +242,18 @@ export async function applyEvents(
       continue;
     }
     if (!known.has(e.contract)) continue;
-    const ins = await sql.query(
-      `insert into card_events (event_id, card, kind, ledger, tx_hash, ts, payload)
-       values ($1, $2, $3, $4, $5, $6, $7) on conflict (event_id) do nothing returning event_id`,
-      [e.eventId, e.contract, e.kind, e.ledger, e.txHash, e.ts, JSON.stringify(e.payload)],
-    );
+    if (!(await storedByRpc(sql, e, { card: e.contract, kind: e.kind }))) {
+      const ins = await sql.query(
+        `insert into card_events (event_id, card, kind, ledger, tx_hash, ts, payload)
+         values ($1, $2, $3, $4, $5, $6, $7) on conflict (event_id) do nothing returning event_id`,
+        [e.eventId, e.contract, e.kind, e.ledger, e.txHash, e.ts, JSON.stringify(e.payload)],
+      );
+      written += ins.length;
+    }
     if (e.kind === "label_changed") {
       await sql.query("update cards set label = $2 where card = $1", [e.contract, String(e.payload.label)]);
     }
     if (e.kind === "signer_changed") signerChanged.add(e.contract);
-    written += ins.length;
   }
   return { written, payments, signerChanged: [...signerChanged] };
 }
@@ -244,16 +281,28 @@ export function decodeCursor(cursor: string | null | undefined): { ledger: numbe
 
 const MIXED_CURSOR = /^ts:(\d{4}-\d{2}-\d{2}T[\d:.]+Z):(.+)$/;
 
-/** The on-chain feed of card `$1`: its events plus its payments. */
+/** SQL: `r` is the RPC path's row for the same transaction as `x`, a stellar.expert one (see `storedByRpc`). */
+const RPC_TWIN = `r.card = x.card and r.ledger = x.ledger and r.event_id not like 'se:%'
+               and (x.tx_hash is null or r.tx_hash = x.tx_hash)`;
+
+/**
+ * The on-chain feed of card `$1`: its events plus its payments. An event stored
+ * under both id forms is listed once, by its RPC id; the stored rows stay.
+ */
 const ONCHAIN_ROWS = `
-       select event_id as id, kind, ledger, tx_hash, ts, null::text as amount, null::text as counterparty, payload
-         from card_events where card = $1
+       select x.event_id as id, x.kind, x.ledger, x.tx_hash, x.ts, null::text as amount, null::text as counterparty, x.payload
+         from card_events x where x.card = $1
+           and not (x.event_id like 'se:%' and exists (
+             select 1 from card_events r where ${RPC_TWIN} and r.kind = x.kind and r.payload = x.payload))
        union all
-       select p.event_id as id, case when p.direction = 'out' then 'payment' else 'funded' end as kind,
-              p.ledger, p.tx_hash, p.ts, p.amount::text, p.counterparty, '{}'::jsonb as payload
-         from payments p where p.card = $1
-           and not (p.direction = 'out' and p.tx_hash is not null and exists (
-             select 1 from card_events w where w.card = $1 and w.kind = 'withdrawn' and w.tx_hash = p.tx_hash))`;
+       select x.event_id as id, case when x.direction = 'out' then 'payment' else 'funded' end as kind,
+              x.ledger, x.tx_hash, x.ts, x.amount::text, x.counterparty, '{}'::jsonb as payload
+         from payments x where x.card = $1
+           and not (x.direction = 'out' and x.tx_hash is not null and exists (
+             select 1 from card_events w where w.card = $1 and w.kind = 'withdrawn' and w.tx_hash = x.tx_hash))
+           and not (x.event_id like 'se:%' and exists (
+             select 1 from payments r where ${RPC_TWIN}
+               and r.direction = x.direction and r.counterparty = x.counterparty and r.amount = x.amount))`;
 
 interface FeedRow {
   id: string;

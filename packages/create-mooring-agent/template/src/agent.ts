@@ -14,7 +14,7 @@ import {
   readCardInfo,
 } from "@mooring-live/x402-client";
 import { appendReceipt, defaultStateDir, fileGuard, loadGuardConfig } from "@mooring-live/x402-client/node";
-import { explorerUrl, fail, readEnv, required, rpcUrlFor } from "./config.js";
+import { explorerUrl, fail, readEnv, required } from "./config.js";
 
 const card = required("MOORING_CARD");
 const service = required("MOORING_SERVICE");
@@ -60,7 +60,7 @@ try {
   }
 
   try {
-    const info = await readCardInfo(rpcUrlFor(rpcUrl), passphrase, card);
+    const info = await readCardInfo(rpcUrl, passphrase, card);
     console.log(`Remaining this period: ${formatUsdc(info.remaining)} USDC`);
   } catch (err) {
     console.log(`Remaining this period: unknown (${err instanceof Error ? err.message : String(err)})`);

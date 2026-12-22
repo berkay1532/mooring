@@ -16,6 +16,7 @@ mooring keygen --hex                        # a new agent keypair (--hex prints 
 OWNER_SECRET=S… mooring create --label ops-agent --signer G… --budget 5 --period 1d
 mooring status --card C… --json             # label, policy, period, remaining budget, allowlist
 AGENT_SECRET=S… mooring pay https://api.example.com/weather --card C…
+mooring preflight --card C… --merchant G… --amount 0.001   # simulate a payment; nothing is submitted
 mooring guard --card C…                     # local spend counters and caps
 mooring stop --reason "investigating"       # no payment is signed until `mooring resume`
 mooring receipts export --csv               # the signed receipt ledger
@@ -65,12 +66,57 @@ agent account, so that account must exist and hold XLM (testnet: friendbot). Whe
 `mooring pay` prints the `agent_unfunded` block, whose `Next:` line carries the friendbot link for
 that account, and exits **1**. `--no-precheck` skips the local policy mirror (the card still enforces
 on-chain); `--agent-secret-env <NAME>` reads the secret from a different variable; `--network` and
-`--rpc` select the network.
+`--rpc` (or `MOORING_RPC_URL`) select the network.
 
 Local caps, in decimal USDC: `--daily-cap`, `--total-cap`, `--max-per-tx`. Precedence: flags, then
 `mooring.guard.json` in the working directory (`{ "dailyCap": "5", "totalCap": "50", "maxPerTx": "0.5" }`),
 then `MOORING_DAILY_CAP`, `MOORING_TOTAL_CAP`, `MOORING_MAX_PER_TX`. `--no-guard` pays without the
-guard (no caps, no stop switch); receipts are still recorded.
+guard (no caps, no stop switch); receipts are still recorded. Concurrent `mooring` processes share the
+counters through `spend.lock` in the state directory, replaced after 30 s when its holder crashed; a
+process stalled for more than 30 s while holding it can still remove its successor's lock.
+
+## Preflight
+
+`mooring preflight` checks a network, and optionally one card's payment on it, by reads and
+simulations only. It never submits a transaction.
+
+```sh
+# Testnet, with a card. AGENT_SECRET makes the flow check enforcing.
+AGENT_SECRET=S… mooring preflight --card C… --merchant G… --amount 0.001
+
+# Pubnet: chain, asset and facilitator. There is no Mooring card there yet.
+mooring preflight --network stellar:pubnet --allow-pubnet --rpc https://your-pubnet-rpc.example
+```
+
+The report has four sections:
+
+- **Chain**: RPC health, latest ledger, protocol version, Soroban inclusion fee (p50, p90, max).
+- **Asset**: the network's USDC contract, with its `name`, `symbol` and `decimals`.
+- **Facilitator**: `GET <facilitator>/supported` (`--facilitator <url>` checks another one). `OZ_API_KEY`,
+  when set, is sent as a Bearer token to `https://channels.openzeppelin.com` only; for a custom
+  facilitator elsewhere the report notes that the key was not sent. A `401` counts as reachable.
+- **Flow** (with `--card`): the local policy check of `--merchant` and `--amount`, then the simulated
+  transfer with its resource fee.
+  - *Unsigned*, without an agent key: the card's `__check_auth` does not run, so a refusal by the card
+    cannot be observed. The unsigned flow section is not a fee estimate.
+  - *Enforcing*, when `AGENT_SECRET` (or the variable named by `--agent-secret-env`) is set: the
+    authorization is signed, valid for 12 ledgers (about a minute), and simulated with the card's
+    policy enforced. This mode adds the fee estimate (inclusion p50 + resource fee). The signed authorization is sent to your RPC provider for that simulation, so
+    use one you trust.
+
+`--json` prints the same report as JSON. The exit code is **0** when every attempted section
+succeeded and **1** otherwise; a refusal by the card is reported, not a failure.
+
+### Pubnet is locked
+
+`status`, `pay`, `create` and `preflight` refuse `--network stellar:pubnet` with exit code **1**:
+
+```
+pubnet_locked: stellar:pubnet is behind a flag until the audit: set MOORING_ALLOW_PUBNET=1. There is no Mooring factory on pubnet; cards cannot be created there yet.
+```
+
+`--allow-pubnet` or `MOORING_ALLOW_PUBNET=1` unlocks it, together with an explicit RPC URL (`--rpc` or
+`MOORING_RPC_URL`); without one the command prints `rpc_required: …` and exits **1**.
 
 ## Guard and receipts commands
 

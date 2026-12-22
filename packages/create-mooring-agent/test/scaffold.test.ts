@@ -16,12 +16,13 @@ import {
   scValToNative,
   xdr,
 } from "@stellar/stellar-sdk";
+import { PubnetLocked } from "@mooring-live/x402-client";
 import type { FacilitatorClient } from "@x402/core/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSellerApp } from "../../../apps/seller/src/app.js";
 import type { ChargeRpc } from "../../../apps/seller/src/mpp-card-charge.js";
 import { scaffold } from "../src/scaffold.js";
-import { readEnv } from "../template/src/config.js";
+import { explorerUrl, readEnv } from "../template/src/config.js";
 
 const run = promisify(execFile);
 
@@ -106,16 +107,40 @@ describe("scaffold", () => {
     expect(existsSync(path.join(busy, "package.json"))).toBe(false);
   });
 
-  it("the CLI rejects a network other than stellar:testnet", async () => {
+  /** Runs the CLI with `--network <network>` and `MOORING_ALLOW_PUBNET` set to `allow` (or unset). */
+  async function runCli(dir: string, network: string, allow?: string) {
     const tsx = path.join(ROOT, "node_modules/tsx/dist/cli.mjs");
-    const dir = path.join(tempDir("kit-net-"), "my-agent");
-    const err = await run(process.execPath, [tsx, path.join(PKG, "src/index.ts"), dir, "--network", "stellar:pubnet"]).then(
-      () => null,
-      (e: { code?: number; stderr?: string }) => e,
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    delete env.MOORING_ALLOW_PUBNET;
+    if (allow !== undefined) env.MOORING_ALLOW_PUBNET = allow;
+    return run(process.execPath, [tsx, path.join(PKG, "src/index.ts"), dir, "--network", network], { env }).then(
+      ({ stdout, stderr }) => ({ code: 0, stdout, stderr }),
+      (e: { code?: number; stdout?: string; stderr?: string }) => ({ code: e.code, stdout: e.stdout ?? "", stderr: e.stderr ?? "" }),
     );
-    expect(err?.code).toBe(1);
-    expect(err?.stderr).toContain("only stellar:testnet is supported in this release; pubnet follows the audit");
+  }
+
+  // The kit has no runtime dependencies, so it carries its own copy of the
+  // client's messages; comparing with the client's keeps the two the same.
+  it.each([
+    ["stellar:pubnet", undefined, "pubnet_locked"],
+    ["stellar:pubnet", "0", "pubnet_locked"],
+    ["mainnet", "1", "invalid_network"],
+  ] as const)("the CLI refuses --network %s with MOORING_ALLOW_PUBNET=%s: %s", async (network, allow, code) => {
+    const dir = path.join(tempDir("kit-net-"), "my-agent");
+    const result = await runCli(dir, network, allow);
+    expect(result.code).toBe(1);
+    expect(result.stderr.trim()).toBe(new PubnetLocked(code).message);
     expect(existsSync(dir)).toBe(false);
+  }, 60_000);
+
+  it("the CLI scaffolds for stellar:pubnet with MOORING_ALLOW_PUBNET=1", async () => {
+    const dir = path.join(tempDir("kit-net-"), "my-agent");
+    const result = await runCli(dir, "stellar:pubnet", "1");
+    expect(result).toMatchObject({ code: 0, stderr: "" });
+    const env = readFileSync(path.join(dir, ".env.example"), "utf8");
+    expect(env).toMatch(/^MOORING_NETWORK=stellar:pubnet$/m);
+    expect(env).toContain("MOORING_ALLOW_PUBNET=1");
+    expect(env).toContain("MOORING_RPC_URL=");
   }, 60_000);
 
   it("the scaffolded project typechecks against the workspace client", async () => {
@@ -175,6 +200,51 @@ describe("scaffold", () => {
 describe("template config", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  /** Runs `readEnv` and returns what it printed before exiting with code 1. */
+  function refusal(): string {
+    const exit = vi.spyOn(process, "exit").mockImplementation((code) => {
+      throw new Error(`exit ${code}`);
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(() => readEnv()).toThrow("exit 1");
+    expect(exit).toHaveBeenCalledTimes(1);
+    return String(error.mock.calls[0]?.[0]);
+  }
+
+  it("gates stellar:pubnet behind MOORING_ALLOW_PUBNET and MOORING_RPC_URL", () => {
+    vi.stubEnv("MOORING_NETWORK", "stellar:pubnet");
+    vi.stubEnv("MOORING_ALLOW_PUBNET", undefined);
+    vi.stubEnv("MOORING_RPC_URL", "https://rpc.example.com");
+    expect(refusal()).toBe(new PubnetLocked("pubnet_locked").message);
+    vi.restoreAllMocks();
+
+    vi.stubEnv("MOORING_ALLOW_PUBNET", "1");
+    vi.stubEnv("MOORING_RPC_URL", "");
+    expect(refusal()).toBe(new PubnetLocked("rpc_required").message);
+    vi.restoreAllMocks();
+
+    vi.stubEnv("MOORING_RPC_URL", "https://rpc.example.com");
+    expect(readEnv()).toMatchObject({
+      network: "stellar:pubnet",
+      rpcUrl: "https://rpc.example.com",
+      passphrase: "Public Global Stellar Network ; September 2015",
+    });
+    expect(explorerUrl("stellar:pubnet", "ab")).toBe("https://stellar.expert/explorer/public/tx/ab");
+  });
+
+  it("defaults to testnet and refuses an unknown network", () => {
+    vi.stubEnv("MOORING_NETWORK", undefined);
+    vi.stubEnv("MOORING_RPC_URL", undefined);
+    expect(readEnv()).toMatchObject({
+      network: "stellar:testnet",
+      rpcUrl: "https://soroban-testnet.stellar.org",
+      passphrase: PASSPHRASE,
+    });
+    vi.stubEnv("MOORING_NETWORK", "mainnet");
+    expect(refusal()).toBe(new PubnetLocked("invalid_network").message);
   });
 
   it.each([

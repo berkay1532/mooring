@@ -78,7 +78,7 @@ function NewCardWizard() {
   // number of cards it finds *is* the first unused index (spec §4.1).
   const saltQuery = useQuery({
     queryKey: keys.nextSalt(owner ?? ""),
-    enabled: owner != null,
+    enabled: owner != null && config.factory !== "",
     queryFn: async () => {
       const found = await discoverCards(owner as string, {
         rpc: getRpcServer(),
@@ -92,7 +92,7 @@ function NewCardWizard() {
 
   const address = useMemo(
     () =>
-      owner != null && salt !== undefined
+      owner != null && salt !== undefined && config.factory
         ? deriveCardAddress(owner, saltBytes(salt), config.factory, config.networkPassphrase)
         : undefined,
     [owner, salt],

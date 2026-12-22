@@ -1,15 +1,14 @@
 import "dotenv/config";
 import { formatUsdc, readCardInfo, readMerchants } from "@mooring-live/x402-client";
-import { readEnv, required, rpcUrlFor } from "./config.js";
+import { readEnv, required } from "./config.js";
 
 const STATES = ["active", "frozen", "cancelled"] as const;
 
 const card = required("MOORING_CARD");
 const { network, rpcUrl, passphrase } = readEnv();
-const url = rpcUrlFor(rpcUrl);
 const [info, merchants] = await Promise.all([
-  readCardInfo(url, passphrase, card),
-  readMerchants(url, passphrase, card),
+  readCardInfo(rpcUrl, passphrase, card),
+  readMerchants(rpcUrl, passphrase, card),
 ]);
 
 const expiry = new Date(Number(info.policy.expiry) * 1000).toISOString();

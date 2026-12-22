@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GuardDenied } from "../src/denial.js";
 import type { Guard, GuardTerms } from "../src/guard/types.js";
 import { defaultStateDir, fileGuard, loadGuardConfig } from "../src/node/index.js";
@@ -28,6 +28,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await fs.rm(dir, { recursive: true, force: true });
 });
 
@@ -204,6 +205,204 @@ describe("withLock", () => {
     const started = Date.now();
     await expect(withLock(dir, async () => 1)).rejects.toThrow(/spend\.lock/);
     expect(Date.now() - started).toBeGreaterThanOrEqual(1900);
+  });
+
+  it("writes a fresh owner token into the lock on every hold", async () => {
+    const lock = path.join(dir, "spend.lock");
+    const read = () => fs.readFile(lock, "utf8");
+    const first = await withLock(dir, read);
+    const second = await withLock(dir, read);
+    expect(first).toMatch(/^[0-9a-f-]{36}$/);
+    expect(second).toMatch(/^[0-9a-f-]{36}$/);
+    expect(second).not.toBe(first);
+  });
+
+  it("a holder whose lock was taken over does not remove the new owner's lock", async () => {
+    const lock = path.join(dir, "spend.lock");
+    await withLock(dir, async () => {
+      await fs.rm(lock);
+      await fs.writeFile(lock, "another-owner");
+    });
+    expect(await fs.readFile(lock, "utf8")).toBe("another-owner");
+  });
+
+  describe("two processes taking over one stale lock", () => {
+    const deferred = () => {
+      let resolve!: () => void;
+      const promise = new Promise<void>((r) => (resolve = r));
+      return { promise, resolve };
+    };
+
+    /** Leaves a lock a crashed holder wrote a minute ago. */
+    async function staleLock() {
+      const lock = path.join(dir, "spend.lock");
+      await fs.writeFile(lock, "crashed-owner");
+      const old = new Date(Date.now() - 60_000);
+      await fs.utimes(lock, old, old);
+      return lock;
+    }
+
+    /**
+     * Runs the slow process B up to `paused`, lets A take the lock over and
+     * hold it, resumes B, and checks that B only gets in after A left.
+     */
+    async function race(lock: string, paused: Promise<void>, resumeB: () => void) {
+      const events: string[] = [];
+      const b = withLock(dir, async () => {
+        events.push("B in");
+      });
+      await paused;
+
+      const aInside = deferred();
+      const aLeave = deferred();
+      const a = withLock(dir, async () => {
+        events.push("A in");
+        const token = await fs.readFile(lock, "utf8");
+        aInside.resolve();
+        await aLeave.promise;
+        // Still A's own lock after B's attempt.
+        expect(await fs.readFile(lock, "utf8")).toBe(token);
+        events.push("A out");
+      });
+      await aInside.promise;
+      resumeB();
+      await new Promise((r) => setTimeout(r, 150));
+      expect(events).toEqual(["A in"]);
+
+      aLeave.resolve();
+      await Promise.all([a, b]);
+      expect(events).toEqual(["A in", "A out", "B in"]);
+      // Neither the lock nor a renamed copy is left behind.
+      expect(await fs.readdir(dir)).toEqual([]);
+    }
+
+    it("the slower one, having judged the old lock stale, leaves the new owner's lock alone", async () => {
+      const lock = await staleLock();
+      const reached = deferred();
+      const resume = deferred();
+      const stat = fs.stat.bind(fs);
+      vi.spyOn(fs, "stat").mockImplementationOnce((async (p: string) => {
+        const result = await stat(p);
+        reached.resolve();
+        await resume.promise;
+        return result;
+      }) as never);
+      await race(lock, reached.promise, resume.resolve);
+    });
+
+    it("the second one waits while the first one's takeover is in progress", async () => {
+      const lock = await staleLock();
+      const reached = deferred();
+      const resume = deferred();
+      const rename = fs.rename.bind(fs);
+      const renames = vi.spyOn(fs, "rename").mockImplementationOnce(async (from, to) => {
+        reached.resolve();
+        await resume.promise;
+        return rename(from, to);
+      });
+      const events: string[] = [];
+      const enter = (name: string) =>
+        withLock(dir, async () => {
+          events.push(`${name} in`);
+          await new Promise((r) => setTimeout(r, 20));
+          events.push(`${name} out`);
+        });
+      const b = enter("B");
+      await reached.promise;
+      const a = enter("A");
+      await new Promise((r) => setTimeout(r, 150));
+      // A did not rename the lock too, and is not in.
+      expect(renames).toHaveBeenCalledTimes(1);
+      expect(events).toEqual([]);
+      expect(await fs.readFile(lock, "utf8")).toBe("crashed-owner");
+
+      resume.resolve();
+      await Promise.all([a, b]);
+      expect(events.map((e) => e.slice(2))).toEqual(["in", "out", "in", "out"]);
+      expect(await fs.readdir(dir)).toEqual([]);
+    });
+
+    it("a holder can release while its live lock is renamed aside, and no ownerless lock is left", async () => {
+      const lock = await staleLock();
+      const atRename = deferred();
+      const goRename = deferred();
+      const atLink = deferred();
+      const goLink = deferred();
+      const rename = fs.rename.bind(fs);
+      const link = fs.link.bind(fs);
+      vi.spyOn(fs, "rename").mockImplementationOnce(async (from, to) => {
+        atRename.resolve();
+        await goRename.promise;
+        return rename(from, to);
+      });
+      vi.spyOn(fs, "link").mockImplementationOnce(async (from, to) => {
+        atLink.resolve();
+        await goLink.promise;
+        return link(from, to);
+      });
+
+      // B judged the lock stale and is about to rename it away.
+      const events: string[] = [];
+      const b = withLock(dir, async () => {
+        events.push("B in");
+      });
+      await atRename.promise;
+
+      // Its slow holder releases it after all, and A gets a fresh one.
+      await fs.rm(lock);
+      const aInside = deferred();
+      const aLeave = deferred();
+      const a = withLock(dir, async () => {
+        events.push("A in");
+        aInside.resolve();
+        await aLeave.promise;
+        events.push("A out");
+      });
+      await aInside.promise;
+
+      // B's rename catches A's live lock; A releases before B puts it back.
+      goRename.resolve();
+      await atLink.promise;
+      await expect(fs.access(lock)).rejects.toMatchObject({ code: "ENOENT" });
+      aLeave.resolve();
+      await new Promise((r) => setTimeout(r, 100));
+      goLink.resolve();
+
+      await Promise.all([a, b]);
+      expect(events).toEqual(["A in", "A out", "B in"]);
+      expect(await fs.readdir(dir)).toEqual([]);
+      // The lock is free: the next commit gets it at once.
+      const started = Date.now();
+      await withLock(dir, async () => undefined);
+      expect(Date.now() - started).toBeLessThan(1_000);
+    });
+
+    it("replaces the takeover marker of a crashed taker", async () => {
+      const lock = await staleLock();
+      const marker = `${lock}.takeover`;
+      await fs.writeFile(marker, "crashed-taker");
+      const old = new Date(Date.now() - 60_000);
+      await fs.utimes(marker, old, old);
+      await expect(withLock(dir, async () => 42)).resolves.toBe(42);
+      expect(await fs.readdir(dir)).toEqual([]);
+    });
+
+    it("gives up after 2 s while a live takeover marker stands, and leaves both files alone", async () => {
+      const lock = await staleLock();
+      await fs.writeFile(`${lock}.takeover`, "another-taker");
+      await expect(withLock(dir, async () => 1)).rejects.toThrow(/spend\.lock/);
+      expect((await fs.readdir(dir)).sort()).toEqual(["spend.lock", "spend.lock.takeover"]);
+    });
+
+    it("a stale marker left behind does not delay a release", async () => {
+      const marker = path.join(dir, "spend.lock.takeover");
+      await fs.writeFile(marker, "crashed-taker");
+      const old = new Date(Date.now() - 60_000);
+      await fs.utimes(marker, old, old);
+      const started = Date.now();
+      await withLock(dir, async () => undefined);
+      expect(Date.now() - started).toBeLessThan(1_000);
+    });
   });
 });
 

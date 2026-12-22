@@ -30,9 +30,9 @@ third party ever holds them.
 
 Active development, **Stellar testnet only** — not audited, not on mainnet.
 
-**D1 (card contract) and D2 (x402 integration) are delivered; D3 in progress —
-part 1 (on-chain labels) landed, part 2 (the web app) is in review.** D1 landed in
-PR #1, D2 in PR #2.
+The card contract, the x402 integration and the web app (the first month) are delivered. **Second month:**
+the MCP server, owner alerts and the pubnet preflight have shipped; mainnet follows the audit
+([mainnet runbook draft](docs/mainnet-runbook.md)).
 
 - **Card contract** (`contracts/card`) — implemented: `__check_auth` policy
   enforcement (periodic budget, per-tx cap, merchant allowlist, expiry,
@@ -50,9 +50,9 @@ PR #1, D2 in PR #2.
   see `docs/x402-integration.md` and the D2 evidence in `docs/testnet.md`.
 - **Web app** (`apps/web`) — built: connect Freighter, create and fund cards, live
   budget and balance, freeze / unfreeze / withdraw / cancel, rename, policy edit,
-  merchant allowlist, agent signer rotation. Covered by 244 unit tests and 19
+  merchant allowlist, agent signer rotation. Covered by unit tests and
   Playwright flows in CI. Live at https://app.mooring.live — see [`docs/web-app.md`](docs/web-app.md).
-  The manual testnet checklist (hashes + screenshots) is pending the repository owner.
+  The manual testnet checklist (hashes + screenshots) ran on 2026-09-25.
 - **Example seller** (`apps/seller`) — Mooring's hosted reference seller at `api.mooring.live`: one paid quote over x402 (`/quote`) and over MPP charge with a card-aware verifier (`/quote/mpp`); see [`docs/seller.md`](docs/seller.md).
 - **Indexer** (`apps/web/lib/indexer`, Neon Postgres) — built: every card an owner created from any
   client, a per-card activity feed with tx hashes, verified merchant names across devices; `docs/indexer.md`.
@@ -172,6 +172,7 @@ real testnet transactions; they are never run in CI.
 - `packages/x402-client/README.md` — the agent-side client package (x402, MPP charge, guard rails, receipts)
 - [`docs/alerts.md`](docs/alerts.md) — spending and refusal alerts, webhook verification, CSV export and setup
 - `docs/seller.md` — the hosted example seller (`apps/seller`, `api.mooring.live`)
+- [`docs/mainnet-runbook.md`](docs/mainnet-runbook.md) — draft mainnet deployment runbook, not executed; the audit precedes it
 - `docs/upstream/stellar-mpp-sdk-contract-payers.md` — the upstream patch that lets `@stellar/mpp` servers accept card payers
 
 ## License

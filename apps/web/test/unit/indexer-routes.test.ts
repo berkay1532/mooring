@@ -180,6 +180,25 @@ describe("indexer/handlers", () => {
     expect(await ok.json()).toMatchObject({ pages: 0, caughtUp: true });
   });
 
+  it("503 no_factory on every route when the build has no factory", async () => {
+    const h = createIndexerHandlers({ ...deps, tick: { ...deps.tick, factory: "" } });
+    const c = ctx({ card: CBI3, payTo: RAIL });
+    const answers = await Promise.all([
+      h.cards(get(`/api/cards?owner=${OWNER}`)),
+      h.activity(get(`/api/cards/${CBI3}/activity`), c),
+      h.activityCsv(get(`/api/cards/${CBI3}/activity.csv`), c),
+      h.merchants(get(`/api/cards/${CBI3}/merchants`), c),
+      h.label(post(`/api/cards/${CBI3}/merchants/${RAIL}/label`, { url: "https://demo.rail402.dev/weather" }), c),
+      h.track(post(`/api/cards/${CBI3}/track`, {}), c),
+      h.tick(get("/api/indexer/tick", { authorization: "Bearer s3cret" })),
+    ]);
+    for (const res of answers) {
+      expect(res.status).toBe(503);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(await res.json()).toEqual({ error: "no_factory" });
+    }
+  });
+
   it("503 without a database, 429 when rate limited, stale header when the tick fails", async () => {
     const h = createIndexerHandlers(deps);
     enabled = false;
@@ -236,5 +255,5 @@ describe("indexer/handlers", () => {
         await own.close();
       }
     }
-  });
+  }, 30_000); // two fresh PGlite databases; the CI runner needed 6.7 s
 });

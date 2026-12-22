@@ -6,12 +6,20 @@ import { nextSteps, packageName, scaffold } from "./scaffold.js";
 
 const DEFAULT_SERVICE = "https://api.mooring.live/quote";
 const DEFAULT_NETWORK = "stellar:testnet";
-const NETWORKS = ["stellar:testnet"];
+const NETWORKS = ["stellar:testnet", "stellar:pubnet"];
+
+// The kit has no runtime dependencies, so these repeat the messages of
+// `PubnetLocked` in @mooring-live/x402-client; a test compares the two.
+const PUBNET_LOCKED =
+  "pubnet_locked: stellar:pubnet is behind a flag until the audit: set MOORING_ALLOW_PUBNET=1. " +
+  "There is no Mooring factory on pubnet; cards cannot be created there yet.";
+const INVALID_NETWORK = "invalid_network: the network must be stellar:testnet or stellar:pubnet";
 
 const USAGE = `Usage: create-mooring-agent <dir> [--service <url>] [--network <network>]
 
   --service <url>      the paid URL the agent requests (default ${DEFAULT_SERVICE})
-  --network <network>  ${NETWORKS.join(" or ")} (default ${DEFAULT_NETWORK})`;
+  --network <network>  ${NETWORKS.join(" or ")} (default ${DEFAULT_NETWORK});
+                       stellar:pubnet needs MOORING_ALLOW_PUBNET=1 in the environment`;
 
 interface Args {
   dir?: string;
@@ -59,7 +67,11 @@ async function main(): Promise<number> {
     return 1;
   }
   if (!NETWORKS.includes(args.network)) {
-    console.error("only stellar:testnet is supported in this release; pubnet follows the audit");
+    console.error(INVALID_NETWORK);
+    return 1;
+  }
+  if (args.network === "stellar:pubnet" && process.env.MOORING_ALLOW_PUBNET !== "1") {
+    console.error(PUBNET_LOCKED);
     return 1;
   }
   try {

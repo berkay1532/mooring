@@ -99,10 +99,11 @@ Copy `apps/web/.env.example` to `apps/web/.env.local`. Every value is read once 
 
 | Variable | Testnet value |
 |---|---|
-| `NEXT_PUBLIC_STELLAR_NETWORK` | `stellar:testnet` |
+| `NEXT_PUBLIC_STELLAR_NETWORK` | `stellar:testnet` (or `stellar:pubnet`, see [Pubnet build](#pubnet-build)) |
+| `NEXT_PUBLIC_ALLOW_PUBNET` | unset; `1` unlocks `stellar:pubnet` |
 | `NEXT_PUBLIC_RPC_URL` | `https://soroban-testnet.stellar.org` |
 | `NEXT_PUBLIC_NETWORK_PASSPHRASE` | `Test SDF Network ; September 2015` |
-| `NEXT_PUBLIC_FACTORY_ADDRESS` | `CBMSK4OSNLBEXTJWNEWX422RPVDEUNFEWADTSPECGBI26ESDYW65AUSE` (deployment v2) |
+| `NEXT_PUBLIC_FACTORY_ADDRESS` | `CBMSK4OSNLBEXTJWNEWX422RPVDEUNFEWADTSPECGBI26ESDYW65AUSE` (deployment v2). May be empty only on a pubnet build. |
 | `NEXT_PUBLIC_USDC_SAC` | `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
 | `NEXT_PUBLIC_CARD_WASM_HASH` | `158b6acf3cde928e2c9c18c9e0f79fd29f7b847b7c73908c3972ef923c85d20f` (deployment v2 card WASM, `card_wasm_hash` in `deployed.testnet.json`). A contract is treated as a card — its `info()` trusted — only when its instance runs this code. |
 | `NEXT_PUBLIC_DOCS_URL` | link shown in the header; defaults to `docs/x402-integration.md` on GitHub |
@@ -123,6 +124,16 @@ runs.
 | `RESEND_API_KEY` | Enables alert e-mails. |
 | `ALERT_FROM_EMAIL` | Sender of alert e-mails; defaults to `Mooring <alerts@mooring.live>`. |
 | `NEXT_PUBLIC_APP_URL` | Origin used in alert links; defaults to `https://app.mooring.live`. |
+
+### Pubnet build
+
+`NEXT_PUBLIC_STELLAR_NETWORK=stellar:pubnet` takes effect only with `NEXT_PUBLIC_ALLOW_PUBNET=1`.
+Without the flag, or with an unknown network, the app uses the whole testnet set (network, RPC,
+passphrase, factory, USDC) instead of mixing the two, and a banner on every page says so. With the
+flag, the RPC URL, passphrase and USDC contract are taken from the variables, and
+`NEXT_PUBLIC_FACTORY_ADDRESS` may be empty because Mooring's factory is not deployed on mainnet yet:
+the banner says that, the wizard's create step is disabled, and the indexer routes answer
+503 `{ "error": "no_factory" }`.
 
 ## Run locally
 

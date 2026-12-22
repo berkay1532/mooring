@@ -1,9 +1,9 @@
 import { contract, rpc } from "@stellar/stellar-sdk";
-import { getNetworkPassphrase, getRpcUrl } from "@x402/stellar";
 import { Credential, Method } from "mppx";
 import { readCardInfo as readCardInfoRpc, readMerchants as readMerchantsRpc } from "../card.js";
 import { CardPolicyDenied, DEFAULT_APP_URL, PaymentError } from "../denial.js";
-import { denialFromCard, type SimDenialMerchant } from "../denial-from-sim.js";
+import { denialFromSimulation, type SimDenialMerchant } from "../denial-from-sim.js";
+import { resolveNetwork } from "../network.js";
 import { precheck } from "../precheck.js";
 import { authExpirationLedgers, type CardSchemeOptions } from "../scheme.js";
 import { signCardAuthEntries } from "../signer.js";
@@ -99,8 +99,7 @@ function parseRequest(challenge: ChargeChallenge): ChargeRequest {
  * (`pay()` does this), or the second fails with `sequence_conflict`.
  */
 export function cardChargeMethod(opts: CardChargeOptions, deps: CardChargeDeps = {}) {
-  const rpcUrl = getRpcUrl(opts.network, opts.rpcUrl ? { url: opts.rpcUrl } : undefined);
-  const passphrase = getNetworkPassphrase(opts.network);
+  const { rpcUrl, passphrase } = resolveNetwork(opts);
   const buildTransfer = deps.buildTransfer ?? buildCardTransfer;
   const readCardInfo = deps.readCardInfo ?? readCardInfoRpc;
   const readMerchants = deps.readMerchants ?? readMerchantsRpc;
@@ -235,7 +234,7 @@ export function cardChargeMethod(opts: CardChargeOptions, deps: CardChargeDeps =
         opts.onPaymentError?.(conflict);
         throw conflict;
       }
-      const denial = denialFromCard(err, opts.card, merchant, appUrl);
+      const denial = denialFromSimulation(tx.simulation, err, opts.card, merchant, appUrl);
       if (!denial) throw err;
       deny(denial);
     }

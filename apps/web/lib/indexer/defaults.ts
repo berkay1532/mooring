@@ -16,7 +16,7 @@ import { resolveMerchant } from "../merchants/resolve";
 import { readContractWasmHash } from "../chain/verify";
 import { readInfo } from "../chain/card";
 import { getRpcServer } from "../chain/rpc";
-import { getSql } from "./db";
+import { getSql, hasDatabase } from "./db";
 import { createIndexerHandlers, type IndexerHandlerDeps, type IndexerHandlers } from "./handlers";
 import { jsonRpc } from "./rpc";
 
@@ -61,10 +61,19 @@ const signers = createSignerCache({
   read: async (card) => StrKey.encodeEd25519PublicKey((await readInfo(card)).signer),
 });
 
+/**
+ * Whether this build may use the indexer database. A build that fell back to
+ * testnet (`config.networkWarning`) was configured for another network, and so
+ * was its database: it is off then, as with `MOORING_INDEXER_DISABLED=1`, and
+ * never writes testnet events there.
+ */
+export const indexerEnabled = (): boolean => hasDatabase() && !config.networkWarning;
+
 export function indexerHandlers(): IndexerHandlers {
   if (memo) return memo;
   memo = createIndexerHandlers({
     sql: getSql,
+    enabled: indexerEnabled,
     // Request-scoped by Next, so this one wiring serves every route that reads.
     defer: (fn) => after(fn),
     tick: {
@@ -111,6 +120,7 @@ let denials: ReturnType<typeof createDenialsHandler> | null = null;
 export function denialsHandler(defer: DenialsHandlerDeps["defer"]): ReturnType<typeof createDenialsHandler> {
   denials ??= createDenialsHandler({
     sql: getSql,
+    enabled: indexerEnabled,
     readSigner: signers.get,
     limiter: createRateLimiter({ limit: 60, windowMs: 60_000 }),
     defer,

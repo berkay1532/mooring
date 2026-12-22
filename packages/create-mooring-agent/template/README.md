@@ -72,7 +72,10 @@ not reported. Turn it off with `MOORING_REPORT_DENIALS=0` in `.env`.
 | `MOORING_CARD` | the card (C…) |
 | `AGENT_SECRET` | the card's agent key (S…); never commit it |
 | `MOORING_SERVICE` | the paid URL (default `__SERVICE__`) |
-| `MOORING_NETWORK` | `stellar:testnet` |
-| `MOORING_RPC_URL` | optional Soroban RPC URL |
+| `MOORING_NETWORK` | `stellar:testnet` (default) or `stellar:pubnet` |
+| `MOORING_ALLOW_PUBNET` | off; `1` unlocks `stellar:pubnet`, which is behind a flag until the audit |
+| `MOORING_RPC_URL` | Soroban RPC URL; optional on testnet, required on `stellar:pubnet` |
 | `MOORING_HOME` | optional state directory (default `~/.mooring`) |
 | `MOORING_REPORT_DENIALS` | on; `0` stops denied receipts being sent to the app |
+
+There is no Mooring factory on pubnet yet, so cards cannot be created there.
