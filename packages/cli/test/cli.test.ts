@@ -332,10 +332,83 @@ describe("mooring create", () => {
     expect(await run([], "not-a-secret")).toMatchObject({ code: 1 });
     expect(await run(["--max-per-tx", "6"], OWNER_SECRET)).toMatchObject({ code: 1 });
     expect((await run(["--expiry", "2020-01-01"], OWNER_SECRET)).out).toContain("expiry: must be in the future");
-    const pubnet = await run(["--network", "stellar:pubnet"], OWNER_SECRET);
+    const pubnet = await run(["--network", "stellar:pubnet", "--allow-pubnet", "--rpc", "https://rpc.example"], OWNER_SECRET);
     expect(pubnet.code).toBe(1);
     expect(pubnet.out).toContain("not deployed on stellar:pubnet");
     expect(createCard).not.toHaveBeenCalled();
     process.exitCode = 0;
+  });
+});
+
+describe("the pubnet gate", () => {
+  const SECRET = "SDCXRZMPIMR74JONSVNG7MQJS7SLQX2KTNKO5EIZHZLUFQYQ3JTT26SC";
+  const AGENT = "GBSVTVRQ4AEFRNGH2MIOOWZSAVLZKOKNKI4UAGSMBZSNRP4I3FL3ELYP";
+  const PUBNET = ["--network", "stellar:pubnet"];
+  const COMMANDS: [string, string[]][] = [
+    ["status", ["status", "--card", CARD]],
+    ["pay", ["pay", "http://x/weather", "--card", CARD]],
+    ["create", ["create", "--label", "ops", "--signer", AGENT, "--budget", "5", "--period", "1d"]],
+    ["preflight", ["preflight"]],
+  ];
+
+  /** Runs one command with every network-touching dep a spy; returns what it printed and those spies. */
+  async function run(args: string[], env: Record<string, string> = {}) {
+    const out: string[] = [];
+    const io = {
+      readCardInfo: vi.fn(async () => ({ label: "ops" })),
+      readMerchants: vi.fn(async () => []),
+      createCard: vi.fn(),
+      nextCardIndex: vi.fn(),
+      preflightDeps: vi.fn(),
+      pay: vi.fn(async (_url: string, _init: unknown, _opts: PayOptions) => ({
+        response: new Response("free"),
+        protocol: "none",
+        settlement: null,
+        receipt: null,
+      })),
+    };
+    process.exitCode = undefined;
+    process.env.OWNER_SECRET = SECRET;
+    const program = buildProgram({
+      ...io,
+      stdout: (s: string) => out.push(s),
+      env: { AGENT_SECRET: SECRET, ...env },
+      cwd: () => "/nowhere",
+      stateDir: () => "/state",
+      loadGuardConfig: () => ({}),
+      guardFor: (_dir: string, caps: GuardCaps) => new MemoryGuard(caps),
+    } as never);
+    await program.parseAsync(["node", "mooring", ...args]);
+    const code = process.exitCode;
+    process.exitCode = undefined;
+    return { out: out.join("\n"), code, io };
+  }
+
+  it.each(COMMANDS)("%s on stellar:pubnet exits 1 with the lock message", async (_name, args) => {
+    const { out, code, io } = await run([...args, ...PUBNET, "--rpc", "https://rpc.example"]);
+    expect(code).toBe(1);
+    expect(out).toMatch(/^pubnet_locked: stellar:pubnet is behind a flag until the audit: set MOORING_ALLOW_PUBNET=1\./);
+    for (const spy of Object.values(io)) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it.each(COMMANDS)("%s --allow-pubnet without --rpc exits 1 with rpc_required", async (_name, args) => {
+    const { out, code, io } = await run([...args, ...PUBNET, "--allow-pubnet"]);
+    expect(code).toBe(1);
+    expect(out).toMatch(/^rpc_required: stellar:pubnet needs an RPC URL/);
+    for (const spy of Object.values(io)) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("status reads pubnet through the given RPC once unlocked by the flag or the variable", async () => {
+    const args = ["status", "--card", CARD, ...PUBNET, "--rpc", "https://rpc.example"];
+    const passphrase = "Public Global Stellar Network ; September 2015";
+    const flag = await run([...args, "--allow-pubnet"]);
+    expect(flag.io.readCardInfo).toHaveBeenCalledWith("https://rpc.example", passphrase, CARD);
+    const variable = await run(args, { MOORING_ALLOW_PUBNET: "1" });
+    expect(variable.io.readCardInfo).toHaveBeenCalledWith("https://rpc.example", passphrase, CARD);
+  });
+
+  it("pay passes allowPubnet and the RPC URL to the client", async () => {
+    const { io } = await run(["pay", "http://x/weather", "--card", CARD, ...PUBNET, "--allow-pubnet", "--rpc", "https://rpc.example"]);
+    expect(io.pay.mock.calls[0]![2]).toMatchObject({ network: "stellar:pubnet", allowPubnet: true, rpcUrl: "https://rpc.example" });
   });
 });

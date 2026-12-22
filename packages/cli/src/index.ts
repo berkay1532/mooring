@@ -4,13 +4,13 @@ import { realpathSync } from "node:fs";
 import path from "node:path";
 import { Keypair } from "@stellar/stellar-sdk";
 import { Server } from "@stellar/stellar-sdk/rpc";
-import { getNetworkPassphrase, getRpcUrl } from "@x402/stellar";
 import { Command, Option } from "commander";
 import {
   CardPolicyDenied,
   DEFAULT_APP_URL,
   GuardDenied,
   PaymentError,
+  PubnetLocked,
   createCard,
   deploymentFor,
   explainDenial,
@@ -19,10 +19,12 @@ import {
   pay,
   readCardInfo,
   readMerchants,
+  resolveNetwork,
   type CardInfo,
   type Guard,
   type GuardCaps,
   type GuardConfig,
+  type NetworkConfig,
   type StellarNetwork,
 } from "@mooring-live/x402-client";
 import {
@@ -35,6 +37,7 @@ import {
 } from "@mooring-live/x402-client/node";
 import { buildPolicy } from "./create-args.js";
 import { registerGuardCommands } from "./guard-commands.js";
+import { realPreflightDeps, renderPreflight, runPreflight, type PreflightDeps } from "./preflight.js";
 
 /** Everything `buildProgram` needs from the outside world; tests inject fakes. */
 export interface CliDeps {
@@ -49,6 +52,8 @@ export interface CliDeps {
   exportReceipts: typeof exportReceipts;
   readReceipts: typeof readReceipts;
   loadGuardConfig: typeof loadGuardConfig;
+  /** What `preflight` reads and simulates through on this network. */
+  preflightDeps: (net: NetworkConfig) => PreflightDeps;
   /** Where the guard state, stop file and receipt ledger live. */
   stateDir: () => string;
   env: NodeJS.ProcessEnv;
@@ -67,6 +72,7 @@ const realDeps: CliDeps = {
   exportReceipts,
   readReceipts,
   loadGuardConfig,
+  preflightDeps: realPreflightDeps,
   stateDir: () => defaultStateDir(process.env),
   env: process.env,
   cwd: () => process.cwd(),
@@ -100,6 +106,30 @@ function printExplanation(deps: CliDeps, err: Error): void {
   if (e.fixUrl) deps.stdout(`Allow it: ${e.fixUrl}`);
 }
 
+/** The network options shared by every command that reads or pays on chain. */
+type NetworkOpts = { network: StellarNetwork; rpc?: string; allowPubnet?: boolean };
+
+function withNetworkOptions(command: Command): Command {
+  return command
+    .addOption(
+      new Option("--network <network>", "stellar network").choices(["stellar:testnet", "stellar:pubnet"]).default("stellar:testnet"),
+    )
+    .option("--rpc <url>", "RPC URL (default: MOORING_RPC_URL, then the public testnet RPC; required on pubnet)")
+    .option("--allow-pubnet", "unlock stellar:pubnet (or MOORING_ALLOW_PUBNET=1)");
+}
+
+/** The network the options select, or `null` after printing why it is refused (exit 1). */
+function networkFor(deps: CliDeps, opts: NetworkOpts): NetworkConfig | null {
+  try {
+    return resolveNetwork({ network: opts.network, rpcUrl: opts.rpc, allowPubnet: opts.allowPubnet }, deps.env);
+  } catch (err) {
+    if (!(err instanceof PubnetLocked)) throw err;
+    deps.stdout(err.message);
+    process.exitCode = 1;
+    return null;
+  }
+}
+
 export function buildProgram(deps: CliDeps = realDeps): Command {
   const program = new Command();
   program
@@ -122,18 +152,14 @@ export function buildProgram(deps: CliDeps = realDeps): Command {
       }
     });
 
-  program
-    .command("status")
+  withNetworkOptions(program.command("status"))
     .description("Print a card's on-chain info and merchant allowlist")
     .requiredOption("--card <address>", "card contract address (C...)")
-    .addOption(
-      new Option("--network <network>", "stellar network").choices(["stellar:testnet", "stellar:pubnet"]).default("stellar:testnet"),
-    )
-    .option("--rpc <url>", "override the default RPC URL for the network")
     .option("--json", "print machine-readable JSON instead of a table")
-    .action(async (opts: { card: string; network: StellarNetwork; rpc?: string; json?: boolean }) => {
-      const rpcUrl = getRpcUrl(opts.network, opts.rpc ? { url: opts.rpc } : undefined);
-      const passphrase = getNetworkPassphrase(opts.network);
+    .action(async (opts: NetworkOpts & { card: string; json?: boolean }) => {
+      const net = networkFor(deps, opts);
+      if (!net) return;
+      const { rpcUrl, passphrase } = net;
       const [info, merchants] = await Promise.all([
         deps.readCardInfo(rpcUrl, passphrase, opts.card),
         deps.readMerchants(rpcUrl, passphrase, opts.card),
@@ -151,16 +177,11 @@ export function buildProgram(deps: CliDeps = realDeps): Command {
       deps.stdout(merchants.length ? merchants.map((m) => `  ${m}`).join("\n") : "  (none)");
     });
 
-  program
-    .command("pay")
+  withNetworkOptions(program.command("pay"))
     .description("Pay an x402- or MPP-protected URL from a Mooring card, within the local guard's caps")
     .argument("<url>", "the paid URL to request")
     .requiredOption("--card <address>", "card contract address (C...)")
     .option("--agent-secret-env <name>", "env var holding the agent's Stellar secret key", "AGENT_SECRET")
-    .addOption(
-      new Option("--network <network>", "stellar network").choices(["stellar:testnet", "stellar:pubnet"]).default("stellar:testnet"),
-    )
-    .option("--rpc <url>", "override the default RPC URL for the network")
     .option("--no-precheck", "skip the local policy pre-check before signing")
     .option("--daily-cap <usdc>", "local cap on today's spend from this card, in USDC (overrides mooring.guard.json / MOORING_DAILY_CAP)")
     .option("--total-cap <usdc>", "local cap on the card's total spend, in USDC (overrides mooring.guard.json / MOORING_TOTAL_CAP)")
@@ -171,11 +192,9 @@ export function buildProgram(deps: CliDeps = realDeps): Command {
     .action(
       async (
         url: string,
-        opts: {
+        opts: NetworkOpts & {
           card: string;
           agentSecretEnv: string;
-          network: StellarNetwork;
-          rpc?: string;
           precheck: boolean;
           dailyCap?: string;
           totalCap?: string;
@@ -185,6 +204,8 @@ export function buildProgram(deps: CliDeps = realDeps): Command {
           json?: boolean;
         },
       ) => {
+        const net = networkFor(deps, opts);
+        if (!net) return;
         const secretEnvName = opts.agentSecretEnv ?? "AGENT_SECRET";
         const secret = deps.env[secretEnvName];
         if (!secret) {
@@ -223,8 +244,9 @@ export function buildProgram(deps: CliDeps = realDeps): Command {
           const result = await deps.pay(url, undefined, {
             card: opts.card,
             agent,
-            network: opts.network,
-            rpcUrl: opts.rpc,
+            network: net.network,
+            rpcUrl: net.rpcUrl,
+            allowPubnet: opts.allowPubnet,
             precheck: opts.precheck,
             guard,
             report: opts.report && deps.env.MOORING_REPORT_DENIALS?.trim() !== "0" ? {} : false,
@@ -266,8 +288,7 @@ export function buildProgram(deps: CliDeps = realDeps): Command {
       },
     );
 
-  program
-    .command("create")
+  withNetworkOptions(program.command("create"))
     .description("Create a card through the factory, signed by the owner (OWNER_SECRET), at the next discoverable salt")
     .requiredOption("--label <text>", "card name shown in the app (1-32 bytes)")
     .requiredOption("--signer <key>", "the agent's public key (G... or 64 hex from `mooring keygen --hex`)")
@@ -279,13 +300,9 @@ export function buildProgram(deps: CliDeps = realDeps): Command {
     .option("--salt <index>", "deployer salt index (default: the next unused one, so the app discovers the card)")
     .option("--factory <address>", "factory contract (default: the known deployment for --network)")
     .option("--token <address>", "token the card holds (default: the network's USDC SAC)")
-    .addOption(
-      new Option("--network <network>", "stellar network").choices(["stellar:testnet", "stellar:pubnet"]).default("stellar:testnet"),
-    )
-    .option("--rpc <url>", "override the default RPC URL for the network")
     .option("--json", "print machine-readable JSON")
     .action(
-      async (opts: {
+      async (opts: NetworkOpts & {
         label: string;
         signer: string;
         budget: string;
@@ -296,10 +313,10 @@ export function buildProgram(deps: CliDeps = realDeps): Command {
         salt?: string;
         factory?: string;
         token?: string;
-        network: StellarNetwork;
-        rpc?: string;
         json?: boolean;
       }) => {
+        const net = networkFor(deps, opts);
+        if (!net) return;
         const secretEnvName = opts.ownerSecretEnv ?? "OWNER_SECRET";
         const secret = process.env[secretEnvName];
         if (!secret) {
@@ -336,9 +353,8 @@ export function buildProgram(deps: CliDeps = realDeps): Command {
             return;
           }
         }
-        const rpcUrl = getRpcUrl(opts.network, opts.rpc ? { url: opts.rpc } : undefined);
-        const networkPassphrase = getNetworkPassphrase(opts.network);
-        const server = new Server(rpcUrl);
+        const networkPassphrase = net.passphrase;
+        const server = new Server(net.rpcUrl);
         let saltIndex: number;
         if (opts.salt !== undefined) {
           saltIndex = Number(opts.salt);
@@ -365,6 +381,59 @@ export function buildProgram(deps: CliDeps = realDeps): Command {
         deps.stdout(`Network: ${opts.network}`);
         deps.stdout(`Tx: ${result.txHash}`);
         deps.stdout(`Next: send USDC to the card address, then open ${DEFAULT_APP_URL}/cards with the owner's wallet — the card is discovered there without importing it.`);
+      },
+    );
+
+  withNetworkOptions(program.command("preflight"))
+    .description("Check a network, and optionally a card's payment on it, by reads and simulations only; nothing is submitted")
+    .option("--card <address>", "card contract address (C...) to check a payment from")
+    .option("--merchant <address>", "who the simulated payment goes to (G... or C...)")
+    .option("--amount <usdc>", "the simulated payment, in USDC (e.g. 0.001)")
+    .option("--facilitator <url>", "x402 facilitator to check (default: OZ Channels for the network; OZ_API_KEY is sent when set)")
+    .option(
+      "--agent-secret-env <name>",
+      "env var holding the agent's Stellar secret key; when it is set, the payment is signed and simulated with the card's policy enforced",
+      "AGENT_SECRET",
+    )
+    .option("--json", "print the report as JSON")
+    .action(
+      async (
+        opts: NetworkOpts & {
+          card?: string;
+          merchant?: string;
+          amount?: string;
+          facilitator?: string;
+          agentSecretEnv: string;
+          json?: boolean;
+        },
+      ) => {
+        const net = networkFor(deps, opts);
+        if (!net) return;
+        const secret = opts.card === undefined ? undefined : deps.env[opts.agentSecretEnv];
+        let agent: Keypair | undefined;
+        if (secret) {
+          try {
+            agent = Keypair.fromSecret(secret);
+          } catch {
+            deps.stdout(`Invalid agent secret in $${opts.agentSecretEnv}`);
+            process.exitCode = 1;
+            return;
+          }
+        }
+        const report = await runPreflight(
+          {
+            network: net,
+            card: opts.card,
+            merchant: opts.merchant,
+            amount: opts.amount,
+            agent,
+            facilitatorUrl: opts.facilitator ?? net.facilitatorUrl,
+            ozApiKey: deps.env.OZ_API_KEY?.trim() || undefined,
+          },
+          deps.preflightDeps(net),
+        );
+        deps.stdout(opts.json ? toJson(report) : renderPreflight(report));
+        if (!report.ok) process.exitCode = 1;
       },
     );
 

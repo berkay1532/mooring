@@ -1,4 +1,6 @@
 export { signCardAuthEntries } from "./signer.js";
+export { buildCardTransfer } from "./transfer.js";
+export type { CardTransferParams } from "./transfer.js";
 export {
   CARD_ERROR_CODES,
   CARD_ERRORS,
