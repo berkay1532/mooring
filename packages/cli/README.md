@@ -71,7 +71,9 @@ on-chain); `--agent-secret-env <NAME>` reads the secret from a different variabl
 Local caps, in decimal USDC: `--daily-cap`, `--total-cap`, `--max-per-tx`. Precedence: flags, then
 `mooring.guard.json` in the working directory (`{ "dailyCap": "5", "totalCap": "50", "maxPerTx": "0.5" }`),
 then `MOORING_DAILY_CAP`, `MOORING_TOTAL_CAP`, `MOORING_MAX_PER_TX`. `--no-guard` pays without the
-guard (no caps, no stop switch); receipts are still recorded.
+guard (no caps, no stop switch); receipts are still recorded. Concurrent `mooring` processes share the
+counters through `spend.lock` in the state directory, replaced after 30 s when its holder crashed; a
+process stalled for more than 30 s while holding it can still remove its successor's lock.
 
 ## Preflight
 

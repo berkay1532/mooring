@@ -1304,6 +1304,20 @@ describe("pay", () => {
   });
 });
 
+describe("pay without a network", () => {
+  // The type asks for one; a JavaScript caller may leave it out and gets testnet.
+  it.each([
+    ["x402", x402Challenge, x402Paid, X402_TX],
+    ["mpp", () => mppChallengeResponse(), mppPaid, MPP_TX],
+  ])("pays on testnet (%s)", async (protocol, challenge, paid, txHash) => {
+    stubMppRpc();
+    const { network: _network, ...rest } = opts(scripted(challenge, paid));
+    const result = await pay("http://api.test/weather", undefined, { ...rest, guard: new MemoryGuard() } as unknown as PayOptions);
+    expect(result).toMatchObject({ protocol, settlement: { txHash, network: "stellar:testnet" } });
+    expect(result.receipt).toMatchObject({ network: "stellar:testnet" });
+  });
+});
+
 describe("pay on stellar:pubnet", () => {
   const PUBNET_USDC = "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75";
   const RPC = "https://rpc.pubnet.test";

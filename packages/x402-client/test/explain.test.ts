@@ -33,6 +33,7 @@ describe("explainDenial by code", () => {
     ["not_payable", "later"],
     ["agent_unfunded", "after_owner_action"],
     ["sequence_conflict", "now"],
+    ["fee_ceiling", "later"],
     ["unconfirmed", "never"],
     ["pubnet_locked", "after_owner_action"],
     ["rpc_required", "after_owner_action"],
@@ -206,5 +207,34 @@ describe("explainDenial by error", () => {
 
   it("is exported from the package index", () => {
     expect(index.explainDenial).toBe(explainDenial);
+  });
+});
+
+describe("explainDenial fee_ceiling", () => {
+  const texts = [
+    "invalid_exact_stellar_payload_fee_exceeds_maximum",
+    "transaction fee exceeds 50000 stroops",
+    "the resource fee exceeds the maximum",
+  ];
+
+  it.each(texts)("reads a facilitator rejection saying %s", (detail) => {
+    const error = new PaymentError({ kind: "rejected", detail });
+    const { message } = error;
+    for (const input of [error, new Error(message), new Error(`PaymentError: ${message}`), new Error(detail)]) {
+      const e = explainDenial(input);
+      expect(e).toMatchObject({
+        code: "fee_ceiling",
+        title: "The facilitator's fee ceiling was exceeded",
+        retry: "later",
+      });
+      expect(e.cause).toContain("30-day storage rent");
+      expect(e.cause).toContain(detail);
+      expect(e.fix).toContain("stellar contract extend");
+      expect(e.fixUrl).toBeUndefined();
+    }
+  });
+
+  it("an unconfirmed payment stays unconfirmed whatever its text says", () => {
+    expect(explainDenial(new PaymentError({ kind: "unconfirmed", detail: texts[0] })).code).toBe("unconfirmed");
   });
 });

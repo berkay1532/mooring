@@ -90,7 +90,7 @@ reported as a policy denial.
 | Stage | When | Reached the network? |
 |---|---|---|
 | `precheck` | the local policy mirror refused, before anything was signed | two read-only simulations of the card's views |
-| `simulate` | the card's own `__check_auth` refused, in the enforcing simulation the client runs after signing | no — nothing left the process, no fee paid |
+| `simulate` | the card's own `__check_auth` refused, in the enforcing simulation the client runs after signing; the reason is read from the simulation's diagnostic events | no — nothing left the process, no fee paid |
 | `verify` | the facilitator refused the payload | yes; nothing submitted on-chain |
 | `settle` | the settlement transaction failed on-chain — confirmed with the RPC, and attributed to the card only when the failure's diagnostics name it | yes; a transaction was submitted and failed |
 
@@ -189,6 +189,9 @@ try {
   directory is always passed explicitly — `defaultStateDir()` gives the default, `~/.mooring`, or
   `$MOORING_HOME` when set (e.g. `onReceipt: (r) => appendReceipt(defaultStateDir(), r)`).
 - A payment whose outcome is `unconfirmed` **counts as spent** in the guard until you reconcile it.
+- `fileGuard` serialises processes with `spend.lock` in the state directory, and replaces a lock older
+  than 30 s one taker at a time (`spend.lock.takeover`); a process stalled for more than 30 s while
+  holding the lock can still remove its successor's.
 
 The main entry is browser-safe. The `@mooring-live/x402-client/node` subpath (`fileGuard`, the
 ledger, config loading) uses the filesystem and is **Node-only**.

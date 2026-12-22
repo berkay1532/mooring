@@ -18,6 +18,7 @@ export type ExplanationCode =
   | "seller_refused"
   | "agent_unfunded"
   | "sequence_conflict"
+  | "fee_ceiling"
   | "unconfirmed"
   | "not_payable"
   | "pubnet_locked"
@@ -157,6 +158,18 @@ const TABLE: Record<ExplanationCode, Entry> = {
     fix: "Pay again now, one payment at a time per agent key.",
     retry: "now",
   },
+  fee_ceiling: {
+    stage: "verify",
+    title: "The facilitator's fee ceiling was exceeded",
+    cause:
+      "The transaction needed more resource fee than the facilitator sponsors. Usually the card's 30-day storage " +
+      "rent came due: the card instance and the shared card code entry are extended on the first call after they " +
+      "drop below the threshold, and that extension is paid in the same transaction.",
+    fix:
+      "Make one agent-paid (MPP) payment from the card or have the owner extend the card's TTL " +
+      "(`stellar contract extend`), then retry.",
+    retry: "later",
+  },
   unconfirmed: {
     stage: "network",
     title: "The payment is unconfirmed",
@@ -218,6 +231,9 @@ const PAYMENT_MESSAGE = /^(?:\w*(?:Error|Denied): )?payment (unconfirmed|rejecte
 // `network.ts`'s `PubnetLocked` and the MCP server's refusals start with their code.
 const CONFIG_MESSAGE = /^(?:(?:\w*(?:Error|Denied)|PubnetLocked): )?(pubnet_locked|rpc_required|invalid_network)[: ]/;
 
+/** How a facilitator says the transaction costs more than it sponsors. */
+const FEE_CEILING = /fee[_ ]exceeds|exceeds the maximum/i;
+
 /** Causes that the detail adds nothing to: the table already says it all. */
 const FIXED_CAUSE: ReadonlySet<ExplanationCode> = new Set([
   "frozen", "cancelled", "expired", "not_allowlisted", "over_per_tx_cap", "over_budget",
@@ -252,6 +268,7 @@ function paymentCode(detail: string): ExplanationCode | undefined {
   if (detail.startsWith("not_payable:")) return "not_payable";
   if (detail.startsWith("agent_unfunded")) return "agent_unfunded";
   if (detail.startsWith("sequence_conflict")) return "sequence_conflict";
+  if (FEE_CEILING.test(detail)) return "fee_ceiling";
   return undefined;
 }
 
@@ -308,7 +325,7 @@ function explainError(err: Error): Explanation {
     });
     if (denial) return explain(denial.reason, { stage: denial.stage });
   }
-  return explain("unknown", { detail: err.message });
+  return explain(FEE_CEILING.test(err.message) ? "fee_ceiling" : "unknown", { detail: err.message });
 }
 
 /**

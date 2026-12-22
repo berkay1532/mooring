@@ -2,7 +2,7 @@ import { contract, rpc } from "@stellar/stellar-sdk";
 import { Credential, Method } from "mppx";
 import { readCardInfo as readCardInfoRpc, readMerchants as readMerchantsRpc } from "../card.js";
 import { CardPolicyDenied, DEFAULT_APP_URL, PaymentError } from "../denial.js";
-import { denialFromCard, type SimDenialMerchant } from "../denial-from-sim.js";
+import { denialFromSimulation, type SimDenialMerchant } from "../denial-from-sim.js";
 import { resolveNetwork } from "../network.js";
 import { precheck } from "../precheck.js";
 import { authExpirationLedgers, type CardSchemeOptions } from "../scheme.js";
@@ -234,7 +234,7 @@ export function cardChargeMethod(opts: CardChargeOptions, deps: CardChargeDeps =
         opts.onPaymentError?.(conflict);
         throw conflict;
       }
-      const denial = denialFromCard(err, opts.card, merchant, appUrl);
+      const denial = denialFromSimulation(tx.simulation, err, opts.card, merchant, appUrl);
       if (!denial) throw err;
       deny(denial);
     }

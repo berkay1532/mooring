@@ -4,9 +4,11 @@ import {
   SELLER_REFUSAL_MARKER,
   cardDenialFromText,
   classifySellerRefusal,
+  denialFromSimulation,
   type TextDenialContext,
 } from "../src/denial-from-sim.js";
 import { explainDenial } from "../src/explain.js";
+import { authFailureEvents, tokenFailureEvents } from "./fixtures/events.js";
 
 const CARD = "CAJPWJBFBM6WMYZBRURA7VW3GKSLMHTHIIZIRFVFKUSAPWX4526YAHCJ";
 const OTHER = "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA";
@@ -101,5 +103,53 @@ describe("cardDenialFromText", () => {
       appUrl: "https://app.test",
     });
     expect(explainDenial(denial!).fixUrl).toBe(`https://app.test/allow?card=${CARD}&url=${encodeURIComponent(SERVICE_URL)}`);
+  });
+
+  it("carries no allow link when the context has no merchant url", () => {
+    const { url: _url, ...merchant } = ctx.merchant;
+    const denial = cardDenialFromText(authFailure("Error(Contract, #6)"), "simulate", { ...ctx, merchant });
+    expect(denial!.merchant).toEqual(merchant);
+    expect(denial!.merchant).not.toHaveProperty("url");
+    expect(denial!.message).not.toContain("/allow");
+    expect(explainDenial(denial!).fixUrl).toBeUndefined();
+  });
+});
+
+describe("denialFromSimulation", () => {
+  const events = (code: number, account = CARD) => authFailureEvents(account, code);
+  const err = new Error("Stellar simulation failed: HostError: Error(Auth, InvalidAction)");
+  const from = (sim: unknown, e: unknown = err) =>
+    denialFromSimulation(sim as never, e, CARD, ctx.merchant, "https://app.test");
+
+  it("reads every policy code from the diagnostic events", () => {
+    for (const [n, reason] of Object.entries(CARD_ERROR_CODES)) {
+      const denial = from({ error: "x", events: events(Number(n)) });
+      expect(denial).toMatchObject({
+        reason,
+        stage: "simulate",
+        contractError: Number(n),
+        merchant: ctx.merchant,
+        card: CARD,
+        appUrl: "https://app.test",
+      });
+    }
+  });
+
+  it("falls back to the text when no event names the card", () => {
+    const text = new Error(authFailure("Error(Contract, #3)"));
+    for (const sim of [
+      undefined,
+      { error: "x" },
+      { error: "x", events: [] },
+      { error: "x", events: events(6, OTHER) },
+      { error: "x", events: tokenFailureEvents(CARD) },
+    ]) {
+      expect(from(sim, text)).toMatchObject({ reason: "frozen", stage: "simulate" });
+      expect(from(sim)).toBeNull();
+    }
+  });
+
+  it("is null for a card error that is not a policy code", () => {
+    expect(from({ error: "x", events: events(9) })).toBeNull();
   });
 });

@@ -59,6 +59,9 @@ export interface PayOptions extends MooringClientOptions {
   report?: ReportOptions | false;
 }
 
+/** Internal: the options after `resolveNetwork` filled in what the caller left out. */
+type ResolvedPayOptions = PayOptions & Required<Pick<PayOptions, "network" | "rpcUrl" | "usdc">>;
+
 export interface PayResult {
   response: Response;
   /** Which protocol paid; `none` when the seller did not ask for payment. */
@@ -102,8 +105,8 @@ export async function payRequest(
   given: PayOptions,
 ): Promise<PayResult> {
   // Before any request: a network the client refuses is never talked to.
-  const { rpcUrl, usdc } = resolveNetwork(given);
-  const opts: PayOptions = { ...given, rpcUrl, usdc };
+  const { network, rpcUrl, usdc } = resolveNetwork(given);
+  const opts: ResolvedPayOptions = { ...given, network, rpcUrl, usdc };
   const transport = opts.fetch ?? globalThis.fetch;
   // Only an absolute http(s) URL can become an allow link; anything else
   // (a relative path, another scheme) is left off the denial entirely. Read
@@ -376,7 +379,7 @@ function sellerRefusal(body: string, challenge: string): { text: string; line: s
  * text under any other status is `unconfirmed`.
  */
 async function payMpp(
-  opts: PayOptions,
+  opts: ResolvedPayOptions,
   transport: typeof globalThis.fetch,
   request: Request,
   first: Response,
@@ -395,7 +398,7 @@ async function payMpp(
         appUrl: opts.appUrl,
         requestUrl,
         precheck: opts.precheck,
-        usdc: opts.usdc!, // resolved by payRequest
+        usdc: opts.usdc,
         onDenial: opts.onDenial,
         // A sequence conflict may be retried; it is reported once, below,
         // only when it is the outcome.

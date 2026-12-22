@@ -10,7 +10,7 @@ import {
   validateStellarDestinationAddress,
 } from "@x402/stellar";
 import { CardPolicyDenied, PaymentError } from "./denial.js";
-import { denialFromCard } from "./denial-from-sim.js";
+import { denialFromSimulation } from "./denial-from-sim.js";
 import { resolveNetwork } from "./network.js";
 import { signCardAuthEntries } from "./signer.js";
 import { assertSimulationOk, buildCardTransfer } from "./transfer.js";
@@ -146,7 +146,7 @@ export class CardExactStellarScheme implements SchemeNetworkClient {
       await tx.simulate({ useUpgradedAuth: false });
       assertSimulationOk(tx.simulation);
     } catch (err) {
-      const denial = this.denialFromCard(err, req);
+      const denial = this.denialFromCard(tx.simulation, err, req);
       if (!denial) throw err;
       this.onDenial?.(denial);
       throw denial;
@@ -159,9 +159,14 @@ export class CardExactStellarScheme implements SchemeNetworkClient {
     return { x402Version, payload: { transaction: tx.built!.toXDR() } };
   }
 
-  /** A typed denial when the card's `__check_auth` refused (see `denialFromCard`). */
-  private denialFromCard(err: unknown, req: PaymentRequirements): CardPolicyDenied | null {
-    return denialFromCard(
+  /** A typed denial when the card's `__check_auth` refused (see `denialFromSimulation`). */
+  private denialFromCard(
+    sim: rpc.Api.SimulateTransactionResponse | undefined,
+    err: unknown,
+    req: PaymentRequirements,
+  ): CardPolicyDenied | null {
+    return denialFromSimulation(
+      sim,
       err,
       this.card,
       { payTo: req.payTo, amount: req.amount, network: req.network, url: this.requestUrl },

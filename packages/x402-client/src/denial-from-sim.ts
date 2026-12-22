@@ -1,6 +1,8 @@
+import type { rpc } from "@stellar/stellar-sdk";
 import {
   CARD_ERROR_CODES,
   CardPolicyDenied,
+  cardDenialFromEvents,
   classifyContractError,
   type DenialReason,
   type DenialStage,
@@ -37,6 +39,37 @@ export function denialFromCard(
 ): CardPolicyDenied | null {
   const text = err instanceof Error ? err.message : String(err);
   return cardDenialFromText(text, "simulate", { card, merchant, appUrl });
+}
+
+/**
+ * Turns a failed enforcing simulation into a typed denial when it was the
+ * card's `__check_auth` that said no: read from the simulation's diagnostic
+ * `events`, where the RPC reports the card and its error code, else from the
+ * error text (`denialFromCard`), which on some RPC versions repeats the event
+ * log. `null` when neither names this card with a policy code.
+ */
+export function denialFromSimulation(
+  sim: rpc.Api.SimulateTransactionResponse | undefined,
+  err: unknown,
+  card: string,
+  merchant: SimDenialMerchant,
+  appUrl?: string,
+): CardPolicyDenied | null {
+  const parsed = cardDenialFromEvents(sim?.events ?? [], card);
+  if (!parsed || !(parsed.code in CARD_ERROR_CODES)) return denialFromCard(err, card, merchant, appUrl);
+  const text = err instanceof Error ? err.message : String(err);
+  return new CardPolicyDenied(parsed.reason, "simulate", {
+    contractError: parsed.code,
+    detail: text.split("\n")[0],
+    merchant: {
+      payTo: merchant.payTo,
+      amount: merchant.amount,
+      network: merchant.network,
+      ...(merchant.url ? { url: merchant.url } : {}),
+    },
+    card,
+    appUrl,
+  });
 }
 
 /** Who a denial read from text is about: the card, the merchant's terms, the app for allow links. */
