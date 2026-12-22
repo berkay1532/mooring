@@ -172,6 +172,7 @@ real testnet transactions; they are never run in CI.
 - `packages/x402-client/README.md` — the agent-side client package (x402, MPP charge, guard rails, receipts)
 - [`docs/alerts.md`](docs/alerts.md) — spending and refusal alerts, webhook verification, CSV export and setup
 - `docs/seller.md` — the hosted example seller (`apps/seller`, `api.mooring.live`)
+- [`docs/mainnet-runbook.md`](docs/mainnet-runbook.md) — draft mainnet deployment runbook, not executed; the audit precedes it
 - `docs/upstream/stellar-mpp-sdk-contract-payers.md` — the upstream patch that lets `@stellar/mpp` servers accept card payers
 
 ## License

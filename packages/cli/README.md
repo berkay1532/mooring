@@ -94,9 +94,9 @@ The report has four sections:
   is sent as a Bearer token when set; a `401` without it counts as reachable.
 - **Flow** (with `--card`): the local policy check of `--merchant` and `--amount`, then the simulated
   transfer with its resource fee.
-  - *Lower bound*, without an agent key: the card's `__check_auth` does not run, so the resource fee
-    excludes its cost and a refusal by the card cannot be observed. It is not a fee estimate: the
-    unsigned nonce is priced at its longest lifetime, which can put it far above a real payment's fee.
+  - *Without an agent key*: the card's `__check_auth` does not run, so a refusal by the card cannot
+    be observed and no fee estimate is shown. The section is labelled `lower bound`, but the unsigned
+    resource fee is not one: it includes nonce rent and asks about 1 000 000 stroops.
   - *Enforcing*, when `AGENT_SECRET` (or the variable named by `--agent-secret-env`) is set: the
     authorization is signed, valid for 12 ledgers (about a minute), and simulated with the card's
     policy enforced. This mode adds the fee estimate (inclusion p50 + resource fee). The signed authorization is sent to your RPC provider for that simulation, so

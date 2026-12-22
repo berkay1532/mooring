@@ -260,6 +260,7 @@ Options:
 | `agent` | — | `Keypair` of the card's registered signer |
 | `network` | — | `"stellar:testnet"` or `"stellar:pubnet"` |
 | `rpcUrl` | testnet default; **required** on pubnet | RPC endpoint |
+| `allowPubnet` | `false` | unlocks `stellar:pubnet` (see [Network gate and preflight](#network-gate-and-preflight)) |
 | `precheck` | `true` | run the local policy mirror before signing |
 | `onDenial` | — | called with the `CardPolicyDenied` at every stage |
 | `onPaymentError` | — | called with the `PaymentError` for every non-policy failure |
@@ -301,6 +302,49 @@ one. A local guard refusal also exits **2**, with `refused before signing: …` 
 `agent_unfunded` exits **1**. `--no-precheck` skips the local mirror (the card still
 enforces); `--agent-secret-env <NAME>` reads the secret from a different env var; `--network` and
 `--rpc` select the network.
+
+## Network gate and preflight
+
+`stellar:pubnet` is locked until the audit. It needs **both** an unlock and an explicit RPC URL:
+
+| Entry point | Unlock | RPC |
+|---|---|---|
+| Library | `allowPubnet: true`, or `MOORING_ALLOW_PUBNET=1` | `rpcUrl` (`resolveNetwork` also reads `MOORING_RPC_URL`) |
+| CLI | `--allow-pubnet`, or `MOORING_ALLOW_PUBNET=1` | `--rpc`, or `MOORING_RPC_URL` |
+| MCP server, agent kit | `MOORING_ALLOW_PUBNET=1` | `MOORING_RPC_URL` |
+| Web app build | `NEXT_PUBLIC_ALLOW_PUBNET=1` | `NEXT_PUBLIC_RPC_URL` |
+
+The two refusals, as the client and CLI print them:
+
+```
+pubnet_locked: stellar:pubnet is behind a flag until the audit: set MOORING_ALLOW_PUBNET=1. There is no Mooring factory on pubnet; cards cannot be created there yet.
+rpc_required: stellar:pubnet needs an RPC URL (--rpc or MOORING_RPC_URL); pick a provider from developers.stellar.org/docs/data/apis/rpc/providers
+```
+
+Unlocking does not deploy anything: there is no Mooring factory on pubnet, and `KNOWN_DEPLOYMENTS`
+is testnet-only. The steps a deployment would take are drafted in
+[mainnet-runbook.md](mainnet-runbook.md).
+
+`mooring preflight` reports on a network and, optionally, on one card's payment:
+
+```sh
+AGENT_SECRET=… mooring preflight --card C… --merchant G… --amount 0.001
+mooring preflight --network stellar:pubnet --allow-pubnet --rpc https://your-pubnet-rpc.example
+```
+
+It checks RPC health, the latest ledger, protocol version and inclusion fee; the network's USDC
+contract (`name`, `symbol`, `decimals`); the facilitator's `/supported`; and, with `--card`, the
+local policy check and a simulation of the transfer. It **never submits a transaction**.
+
+- **With an agent key** (enforcing), the authorization is signed and simulated, so the card's
+  `__check_auth` runs: the report shows a refusal, or the resource fee and a fee estimate. Only this
+  figure is comparable with the testnet measurements of 33 926 (1 merchant) and 49 380
+  (32 merchants) stroops.
+- **Without one**, the report labels the flow `lower bound`, but an unsigned simulation is not a
+  lower bound: it includes nonce rent and asks ≈1 000 000 stroops. No fee estimate is shown, and a
+  refusal by the card cannot be observed.
+
+Options and exit codes are in the [CLI README](../packages/cli/README.md#preflight).
 
 ## Facilitator constraints the card honors
 
@@ -538,6 +582,15 @@ not reported.
   addresses, but a Soroban `Address` does not exist for them: building the transfer throws
   `Unsupported address type`. A card pays `G…` and `C…` destinations only — which is also all the
   card's allowlist can hold.
+- **About every 30 days, one call cannot go over x402.** The card extends its TTL only on a call
+  made in its last day (less than 17 280 ledgers left, extended to 518 400, ≈30 days). The transfer
+  that does it carries the rent, and the facilitator refuses it:
+  `payment rejected: invalid_exact_stellar_payload_fee_exceeds_maximum`. Nothing was submitted and
+  the card was not debited; retrying over x402 fails the same way. **Fix:** make one agent-paid MPP
+  payment, or have the owner call the card (or anyone call `bump()`), then retry. The payer of that
+  call pays the rent (≈24.4 XLM on testnet on 2026-12-22), so it needs the XLM. An earlier call does
+  not reset the TTL. The same error with plenty of TTL left has another cause: check the fee with
+  `mooring preflight`. Details: [mainnet-runbook.md](mainnet-runbook.md#the-fee-ceiling-and-card-ttl).
 - **Testnet only.** Not audited, not on mainnet. Testnet resets quarterly; re-run
   `scripts/testnet/deploy.sh` afterwards.
 
