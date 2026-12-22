@@ -1,13 +1,15 @@
 // @vitest-environment node
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { backfillCard, backfillFactory, resolveTxHashes, type BackfillDeps } from "../../lib/indexer/backfill";
+import { fromRpcEvent, type RpcEventLike } from "../../lib/indexer/normalize/rpc";
 import { fromExpertRecord, type ExpertRecord } from "../../lib/indexer/normalize/stellarExpert";
-import { getCard, listActivity, listCards, listMerchants } from "../../lib/indexer/store";
+import { applyEvents, getCard, insertCard, knownCards, listActivity, listCards, listMerchants } from "../../lib/indexer/store";
 import type { IndexedEvent } from "../../lib/indexer/types";
 import expertCard from "../fixtures/indexer/stellar-expert-card-events.json";
 import expertFactory from "../fixtures/indexer/stellar-expert-factory-events.json";
 import expertUsdc from "../fixtures/indexer/stellar-expert-usdc-events.json";
+import rpcEvents from "../fixtures/indexer/rpc-events.json";
 import horizonLedger from "../fixtures/indexer/horizon-ledger-5904134.json";
 import { testDb } from "../helpers/pglite";
 
@@ -135,6 +137,51 @@ describe("indexer/backfill", () => {
     const r = await backfillCard(CAXB, { ...deps(db, fetchJson), pageSize: 3 });
     expect(r.events).toBe(cardRecords.length);
     expect(urls.filter((u) => u.includes(`/contract/${CAXB}/events`)).length).toBeGreaterThanOrEqual(3);
+  });
+
+  describe("next to the RPC path's rows for the same events", () => {
+    const events = (rpcEvents as RpcEventLike[]).map(fromRpcEvent).filter((e): e is IndexedEvent => e !== null);
+    const OWNER = "GBXKAJETATENTZ2TAYVBYGOCNUWRRJHSIKUC2NPWKYN7ZULYHKJHTGIR";
+    let fresh: Awaited<ReturnType<typeof testDb>>;
+    beforeEach(async () => {
+      fresh = await testDb();
+      for (const card of [CBI3, CAXB]) await insertCard(fresh, { card, owner: OWNER });
+    });
+    afterEach(async () => {
+      await fresh.close();
+    });
+    const expertRows = async () =>
+      (
+        await fresh.query<{ n: number }>(
+          `select ((select count(*) from card_events where event_id like 'se:%')
+                 + (select count(*) from payments where event_id like 'se:%'))::int as n`,
+        )
+      )[0].n;
+    const feed = async (card: string) => (await listActivity(fresh, card)).items.map((i) => i.id);
+
+    it("does not insert an event the RPC path stored, with or without a resolved hash", async () => {
+      await applyEvents(fresh, events, await knownCards(fresh), FACTORY);
+      const before = [await feed(CBI3), await feed(CAXB)];
+      const { fetchJson } = fakeFetch(); // Horizon resolves only the payment's ledger
+      expect(await backfillCard(CBI3, deps(fresh, fetchJson))).toMatchObject({ events: 2, written: 0 });
+      expect(await backfillCard(CAXB, deps(fresh, fetchJson))).toMatchObject({ events: cardRecords.length, written: 0 });
+      expect(await expertRows()).toBe(0);
+      expect([await feed(CBI3), await feed(CAXB)]).toEqual(before);
+    });
+
+    it("lists each event once, by its RPC id, when the import came first", async () => {
+      const { fetchJson } = fakeFetch();
+      await backfillCard(CBI3, deps(fresh, fetchJson));
+      await backfillCard(CAXB, deps(fresh, fetchJson));
+      const imported = await expertRows();
+      expect(imported).toBe(2 + cardRecords.length);
+      await applyEvents(fresh, events, await knownCards(fresh), FACTORY);
+      // Nothing is deleted; the feed leaves the import's copies out.
+      expect(await expertRows()).toBe(imported);
+      expect(await feed(CBI3)).toHaveLength(4);
+      expect(await feed(CAXB)).toHaveLength(10);
+      expect([...(await feed(CBI3)), ...(await feed(CAXB))].filter((id) => id.startsWith("se:"))).toEqual([]);
+    });
   });
 
   it("refuses to backfill a card it does not track", async () => {

@@ -437,10 +437,22 @@ describe("new-card wizard · step 3 (confirm)", () => {
   });
 
   it("disables creation with a note when the build has no factory", async () => {
-    const factory = config.factory;
-    (config as { factory: string }).factory = "";
+    // `lib/config.ts` reads the environment at import, so the page (and the
+    // toast context it shares with the wrapper) is loaded afresh.
+    vi.stubEnv("NEXT_PUBLIC_STELLAR_NETWORK", "stellar:pubnet");
+    vi.stubEnv("NEXT_PUBLIC_ALLOW_PUBNET", "1");
+    vi.stubEnv("NEXT_PUBLIC_FACTORY_ADDRESS", "");
+    vi.resetModules();
     try {
-      wizard();
+      const { default: Page } = await import("../../app/cards/new/page");
+      const { TxToastProvider: Toasts } = await import("../../components/ui/TxToast");
+      render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <Toasts>
+            <Page />
+          </Toasts>
+        </QueryClientProvider>,
+      );
       fillPolicy();
       fillAgent();
       expect(screen.getByText(/factory is not deployed on this network yet/i)).toBeInTheDocument();
@@ -448,7 +460,8 @@ describe("new-card wizard · step 3 (confirm)", () => {
       expect(screen.queryByText(/working out the address/i)).not.toBeInTheDocument();
       expect(discoverCardsMock).not.toHaveBeenCalled();
     } finally {
-      (config as { factory: string }).factory = factory;
+      vi.unstubAllEnvs();
+      vi.resetModules();
     }
   });
 

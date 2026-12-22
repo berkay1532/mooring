@@ -31,6 +31,13 @@ describe("NetworkBanner", () => {
     expect(screen.getByRole("status")).toHaveTextContent(PUBNET_TEXT);
   });
 
+  it("is a plain status line on a pubnet build with a factory", async () => {
+    vi.stubEnv("NEXT_PUBLIC_STELLAR_NETWORK", "stellar:pubnet");
+    vi.stubEnv("NEXT_PUBLIC_ALLOW_PUBNET", "1");
+    await renderBanner();
+    expect(screen.getByRole("status").textContent).toBe("Pubnet build");
+  });
+
   it("shows the configuration warning when pubnet is locked", async () => {
     vi.stubEnv("NEXT_PUBLIC_STELLAR_NETWORK", "stellar:pubnet");
     await renderBanner();

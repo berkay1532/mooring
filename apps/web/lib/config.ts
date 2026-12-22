@@ -39,6 +39,12 @@ interface NetworkSettings {
   /** Empty only on a pubnet build: Mooring's factory is not deployed there yet. */
   factory: string;
   usdc: string;
+  /**
+   * The hex WASM hash of the Mooring card contract. A contract is treated as
+   * a card (its `info()` trusted, owner actions offered) only when its
+   * instance runs exactly this code — see `lib/chain/verify.ts`.
+   */
+  cardWasmHash: string;
   /** Why the build runs on testnet although its variables name another network. */
   networkWarning?: string;
 }
@@ -54,6 +60,7 @@ const TESTNET: NetworkSettings = {
   networkPassphrase: "Test SDF Network ; September 2015",
   factory: "CBMSK4OSNLBEXTJWNEWX422RPVDEUNFEWADTSPECGBI26ESDYW65AUSE",
   usdc: "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+  cardWasmHash: "158b6acf3cde928e2c9c18c9e0f79fd29f7b847b7c73908c3972ef923c85d20f",
 };
 
 function networkSettings(): NetworkSettings {
@@ -84,19 +91,14 @@ function networkSettings(): NetworkSettings {
       ? (process.env.NEXT_PUBLIC_FACTORY_ADDRESS ?? "")
       : required("NEXT_PUBLIC_FACTORY_ADDRESS", process.env.NEXT_PUBLIC_FACTORY_ADDRESS),
     usdc: required("NEXT_PUBLIC_USDC_SAC", process.env.NEXT_PUBLIC_USDC_SAC),
+    cardWasmHash: wasmHash(
+      required("NEXT_PUBLIC_CARD_WASM_HASH", process.env.NEXT_PUBLIC_CARD_WASM_HASH),
+    ),
   };
 }
 
 export const config = {
   ...networkSettings(),
-  /**
-   * The hex WASM hash of the Mooring card contract. A contract is treated as
-   * a card (its `info()` trusted, owner actions offered) only when its
-   * instance runs exactly this code — see `lib/chain/verify.ts`.
-   */
-  cardWasmHash: wasmHash(
-    required("NEXT_PUBLIC_CARD_WASM_HASH", process.env.NEXT_PUBLIC_CARD_WASM_HASH),
-  ),
   docsUrl:
     process.env.NEXT_PUBLIC_DOCS_URL ??
     "https://github.com/berkay1532/mooring/blob/main/docs/x402-integration.md",

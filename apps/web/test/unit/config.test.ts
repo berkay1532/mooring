@@ -65,6 +65,7 @@ describe("config", () => {
       NEXT_PUBLIC_NETWORK_PASSPHRASE: "Public Global Stellar Network ; September 2015",
       NEXT_PUBLIC_FACTORY_ADDRESS: "",
       NEXT_PUBLIC_USDC_SAC: "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+      NEXT_PUBLIC_CARD_WASM_HASH: "ab".repeat(32),
     };
     const TESTNET_SET = {
       network: REQUIRED_ENV.NEXT_PUBLIC_STELLAR_NETWORK,
@@ -72,6 +73,7 @@ describe("config", () => {
       networkPassphrase: REQUIRED_ENV.NEXT_PUBLIC_NETWORK_PASSPHRASE,
       factory: REQUIRED_ENV.NEXT_PUBLIC_FACTORY_ADDRESS,
       usdc: REQUIRED_ENV.NEXT_PUBLIC_USDC_SAC,
+      cardWasmHash: REQUIRED_ENV.NEXT_PUBLIC_CARD_WASM_HASH,
     };
 
     it("has no warning on testnet, flag or not", async () => {
@@ -107,6 +109,7 @@ describe("config", () => {
         networkPassphrase: PUBNET_ENV.NEXT_PUBLIC_NETWORK_PASSPHRASE,
         factory: "",
         usdc: PUBNET_ENV.NEXT_PUBLIC_USDC_SAC,
+        cardWasmHash: PUBNET_ENV.NEXT_PUBLIC_CARD_WASM_HASH,
       });
       expect(config.networkWarning).toBeUndefined();
     });
@@ -125,6 +128,7 @@ describe("config", () => {
       const { config } = await import("../../lib/config");
       expect(example).toContain(`NEXT_PUBLIC_FACTORY_ADDRESS=${config.factory}\n`);
       expect(example).toContain(`NEXT_PUBLIC_USDC_SAC=${config.usdc}\n`);
+      expect(example).toContain(`NEXT_PUBLIC_CARD_WASM_HASH=${config.cardWasmHash}\n`);
       expect(example).toContain(`NEXT_PUBLIC_RPC_URL=${config.rpcUrl}\n`);
       expect(example).toContain(`NEXT_PUBLIC_NETWORK_PASSPHRASE="${config.networkPassphrase}"\n`);
     });
