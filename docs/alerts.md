@@ -160,7 +160,9 @@ The CLI and the kit report to `https://app.mooring.live`; the MCP server honours
 The endpoint takes no account. It accepts a report only when the signature is valid, the receipt is
 for this card with status `denied`, its timestamp is within 10 minutes of the server's, the indexer
 knows the card, and the signing agent is the card's current signer. The signer is cached for up to
-60 s; a rotation the indexer applies clears the entry on the server instance that applied it.
+60 s, and a report whose key does not match the cached signer triggers a fresh read. A rotation
+therefore takes effect immediately for the new key; the old key is refused once the cache sees the
+new signer, or within 60 s.
 
 | Answer | Meaning |
 |---|---|

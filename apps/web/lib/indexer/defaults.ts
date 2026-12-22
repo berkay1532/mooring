@@ -56,7 +56,7 @@ export const readCard: IndexerHandlerDeps["readCard"] = async (card) => {
   return { wasmHash, owner: info.owner, label: info.label || null };
 };
 
-/** Per server instance: another instance sees a rotation when its entry expires. */
+/** Per server instance; a mismatch re-reads the chain, so a rotation indexed elsewhere is seen too. */
 const signers = createSignerCache({
   read: async (card) => StrKey.encodeEd25519PublicKey((await readInfo(card)).signer),
 });

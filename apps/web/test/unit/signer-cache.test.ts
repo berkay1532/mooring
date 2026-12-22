@@ -4,7 +4,7 @@ import { Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createDenialsHandler } from "../../lib/alerts/denials";
-import { createSignerCache } from "../../lib/alerts/signer-cache";
+import { createSignerCache, type SignerCache } from "../../lib/alerts/signer-cache";
 import { listDenials } from "../../lib/alerts/store";
 import type { RpcEventLike } from "../../lib/indexer/normalize/rpc";
 import { insertCard } from "../../lib/indexer/store";
@@ -38,17 +38,10 @@ describe("signer cache", () => {
   });
   afterEach(() => db.close());
 
-  it("follows a signer_changed event at once: the old key is refused, the new one stored", async () => {
-    let onChain = oldKey.publicKey();
-    let reads = 0;
-    const signers = createSignerCache({
-      read: async () => {
-        reads += 1;
-        return onChain;
-      },
-    });
+  /** Reports a fresh denial signed by `key` through a handler that uses `signers`. */
+  const reporter = (signers: SignerCache) => {
     const handler = createDenialsHandler({ sql: () => db, readSigner: signers.get, limiter: { take: () => true }, enabled: () => true });
-    const report = async (key: Keypair) => {
+    return async (key: Keypair) => {
       const body = signReceipt(
         {
           v: 1,
@@ -70,6 +63,18 @@ describe("signer cache", () => {
       const res = await handler(req, { params: { card: CARD } });
       return { status: res.status, body: await res.json() };
     };
+  };
+
+  it("follows a signer_changed event at once: the old key is refused, the new one stored", async () => {
+    let onChain = oldKey.publicKey();
+    let reads = 0;
+    const signers = createSignerCache({
+      read: async () => {
+        reads += 1;
+        return onChain;
+      },
+    });
+    const report = reporter(signers);
 
     expect(await report(oldKey)).toEqual({ status: 200, body: { stored: true } });
     onChain = newKey.publicKey();
@@ -92,6 +97,46 @@ describe("signer cache", () => {
     expect(await report(oldKey)).toEqual({ status: 403, body: { error: "not_signer" } });
     expect(await report(newKey)).toEqual({ status: 200, body: { stored: true } });
     expect((await listDenials(db, CARD, { limit: 10 })).filter((d) => d.agent === newKey.publicKey())).toHaveLength(1);
+  });
+
+  it("re-reads the chain once when the key does not match the cached signer, and stores the new key's report", async () => {
+    let onChain = oldKey.publicKey();
+    let reads = 0;
+    const signers = createSignerCache({
+      read: async () => {
+        reads += 1;
+        return onChain;
+      },
+    });
+    const report = reporter(signers);
+    expect((await report(oldKey)).status).toBe(200);
+    expect(reads).toBe(1);
+
+    // Rotated on chain; this instance never saw the event.
+    onChain = newKey.publicKey();
+    expect(await report(newKey)).toEqual({ status: 200, body: { stored: true } });
+    expect(reads).toBe(2);
+    // The fresh value is cached: a match costs no read.
+    expect((await report(newKey)).status).toBe(200);
+    expect(reads).toBe(2);
+    expect(await listDenials(db, CARD, { limit: 10 })).toHaveLength(3);
+  });
+
+  it("403 and no store when both the cache and the chain name another key", async () => {
+    let reads = 0;
+    const signers = createSignerCache({
+      read: async () => {
+        reads += 1;
+        return oldKey.publicKey();
+      },
+    });
+    const report = reporter(signers);
+    // Nothing cached: the first read is already fresh, so there is no second one.
+    expect(await report(newKey)).toEqual({ status: 403, body: { error: "not_signer" } });
+    expect(reads).toBe(1);
+    expect(await report(newKey)).toEqual({ status: 403, body: { error: "not_signer" } });
+    expect(reads).toBe(2);
+    expect(await listDenials(db, CARD, { limit: 10 })).toEqual([]);
   });
 
   it("does not cache a read that an invalidation overtook, and expires after the TTL", async () => {

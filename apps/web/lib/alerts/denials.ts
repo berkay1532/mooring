@@ -20,8 +20,8 @@ const MAX_BODY_BYTES = 8 * 1024;
 export interface DenialsHandlerDeps {
   /** Resolved lazily so a missing DATABASE_URL yields 503, not a crash at import. */
   sql: () => SqlClient;
-  /** The card's current agent signer, as a `G…` address. */
-  readSigner: (card: string) => Promise<string>;
+  /** The card's current agent signer, as a `G…` address. A cache must not answer with a signer other than `agent`. */
+  readSigner: (card: string, agent: string) => Promise<string>;
   limiter: { take(key: string): boolean };
   /** Unix milliseconds. */
   now?: () => number;
@@ -149,7 +149,7 @@ export function createDenialsHandler(deps: DenialsHandlerDeps) {
     if (!(await getCard(sql, card))) return json({ error: "unknown_card" }, 404);
     let signer: string;
     try {
-      signer = await deps.readSigner(card);
+      signer = await deps.readSigner(card, r.agent);
     } catch {
       return json({ error: "chain_unavailable" }, 503);
     }
