@@ -7,6 +7,7 @@ import { StrKey } from "@stellar/stellar-sdk";
 
 import type { ResolveResult } from "../merchants/resolve";
 import { backfillCard, type BackfillDeps } from "./backfill";
+import { activityCsv } from "./csv";
 import { hasDatabase, type SqlClient } from "./db";
 import { ensureFresh } from "./freshness";
 import { getCard, insertCard, listActivity, listCards, listMerchants, upsertLabel } from "./store";
@@ -26,6 +27,8 @@ export interface IndexerHandlerDeps {
   /** Backfill fetcher for `track`; defaults to global fetch. */
   backfill: Omit<BackfillDeps, "sql" | "factory" | "usdc">;
   cronSecret?: string;
+  /** The signed-in owner of a request (session cookie), or null. Without it nobody is an owner. */
+  sessionOwner?: (req: Request) => string | null;
   enabled?: () => boolean;
   freshnessMs?: number;
   readTick?: TickOptions;
@@ -65,6 +68,12 @@ export function createIndexerHandlers(deps: IndexerHandlerDeps) {
   async function fresh(sql: SqlClient): Promise<Record<string, string>> {
     const f = await ensureFresh({ ...deps.tick, sql }, freshnessMs, deps.readTick ?? { budgetMs: 8_000, maxPages: 5 });
     return { "cache-control": "private, max-age=5", ...(f.stale ? { "x-mooring-index-stale": "1" } : {}) };
+  }
+
+  /** Denial rows are owner-only: the session must belong to the indexed owner of the card. */
+  async function isOwner(req: Request, sql: SqlClient, card: string): Promise<boolean> {
+    const owner = deps.sessionOwner?.(req);
+    return !!owner && (await getCard(sql, card))?.owner === owner;
   }
 
   async function knownCard(sql: SqlClient, card: string): Promise<Response | null> {
@@ -112,18 +121,45 @@ export function createIndexerHandlers(deps: IndexerHandlerDeps) {
       const q = new URL(req.url).searchParams;
       const limitRaw = Number(q.get("limit") ?? 50);
       const limit = Number.isFinite(limitRaw) ? limitRaw : 50;
-      const page = await listActivity(sql, card, { limit, cursor: q.get("cursor") });
+      const includeDenials = await isOwner(req, sql, card);
+      const page = await listActivity(sql, card, { limit, cursor: q.get("cursor"), includeDenials });
       const labels = new Map((await listMerchants(sql, card)).map((m) => [m.payTo, m.name]));
       return json(
         {
           card,
-          items: page.items.map((i) => ({ ...i, merchantName: i.counterparty ? (labels.get(i.counterparty) ?? null) : null })),
+          // Denial rows bring their own name: their payee need not be on the allowlist.
+          items: page.items.map((i) => ({
+            ...i,
+            merchantName: i.merchantName ?? (i.counterparty ? (labels.get(i.counterparty) ?? null) : null),
+          })),
           nextCursor: page.nextCursor,
           stale: headers["x-mooring-index-stale"] === "1",
         },
         200,
-        headers,
+        // Owner-only rows must not be served from a cache after the session ends.
+        includeDenials ? { ...headers, "cache-control": "no-store" } : headers,
       );
+    },
+
+    /** GET /api/cards/:card/activity.csv */
+    async activityCsv(req: Request, ctx: Ctx): Promise<Response> {
+      const bad = gate(req);
+      if (bad) return bad;
+      const card = await param(ctx, "card");
+      const sql = deps.sql();
+      const miss = await knownCard(sql, card);
+      if (miss) return miss;
+      const headers = await fresh(sql);
+      const body = await activityCsv(sql, card, { includeDenials: await isOwner(req, sql, card) });
+      return new Response(body, {
+        status: 200,
+        headers: {
+          ...headers,
+          "content-type": "text/csv; charset=utf-8",
+          "content-disposition": `attachment; filename="mooring-${card.slice(0, 8)}-activity.csv"`,
+          "cache-control": "no-store",
+        },
+      });
     },
 
     /** GET /api/cards/:card/merchants */

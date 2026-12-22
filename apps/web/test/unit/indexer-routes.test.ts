@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { insertDenial } from "../../lib/alerts/store";
+import { issueSession, requireOwner, SESSION_COOKIE } from "../../lib/auth/session";
 import { createIndexerHandlers, type IndexerHandlerDeps } from "../../lib/indexer/handlers";
 import { fromRpcEvent, type RpcEventLike } from "../../lib/indexer/normalize/rpc";
 import type { EventsRpc } from "../../lib/indexer/rpc";
@@ -102,6 +104,33 @@ describe("indexer/handlers", () => {
     expect(page2.items.map((i: { kind: string }) => i.kind)).toEqual(["funded", "created"]);
     expect((await h.activity(get(`/api/cards/${OTHER_CARD}/activity`), ctx({ card: OTHER_CARD }))).status).toBe(404);
     expect((await h.activity(get("/api/cards/xyz/activity"), ctx({ card: "xyz" }))).status).toBe(400);
+  });
+
+  it("GET activity shows denied rows only to the session of the card's owner", async () => {
+    const secret = "test-only-session-secret-32-bytes!!";
+    const now = Math.floor(Date.now() / 1000);
+    const h = createIndexerHandlers({ ...deps, sessionOwner: (req) => requireOwner(req, secret, now)?.owner ?? null });
+    // A payee that is not on the allowlist: its name comes from the denial row itself.
+    const payTo = "GAW3KSJBGKNWH4LMUQRXBCSAUL4YUAF4LEHMONMDXFBMA3I524NXLOIG";
+    await db.query("insert into merchant_labels (card, pay_to, name, url, verified_at) values ($1,$2,'other.example','https://other.example/x', now())", [CBI3, payTo]);
+    await insertDenial(db, { id: "d1", card: CBI3, ts: new Date(), payTo, url: null, amount: 10000n, reason: "merchant_not_allowed", agent: "GAGENT" });
+    const read = async (owner: string | null) => {
+      const headers: Record<string, string> = owner ? { cookie: `${SESSION_COOKIE}=${issueSession(owner, secret, now)}` } : {};
+      const res = await h.activity(get(`/api/cards/${CBI3}/activity`, headers), ctx({ card: CBI3 }));
+      return { cache: res.headers.get("cache-control"), items: (await res.json()).items as Array<{ id: string; kind: string; merchantName: string | null }> };
+    };
+    for (const who of [null, RAIL]) {
+      const anon = await read(who);
+      expect(anon.items.some((i) => i.kind === "denied")).toBe(false);
+      expect(anon.cache).toBe("private, max-age=5");
+    }
+    const mine = await read(OWNER);
+    expect(mine.items.filter((i) => i.kind === "denied")).toEqual([expect.objectContaining({ id: "denial:d1", merchantName: "other.example" })]);
+    expect(mine.cache).toBe("no-store");
+    // An impossible date in a cursor is normalised, not passed to Postgres.
+    const feb30 = encodeURIComponent("ts:2026-02-30T00:00:00.000Z:x");
+    const cookie = `${SESSION_COOKIE}=${issueSession(OWNER, secret, now)}`;
+    expect((await h.activity(get(`/api/cards/${CBI3}/activity?cursor=${feb30}`, { cookie }), ctx({ card: CBI3 }))).status).toBe(200);
   });
 
   it("GET merchants folds the allowlist and joins labels", async () => {

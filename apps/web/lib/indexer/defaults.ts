@@ -1,4 +1,8 @@
 /** Production wiring for the indexer handlers — kept out of the route files so they stay one-liners. */
+import { StrKey } from "@stellar/stellar-sdk";
+
+import { createDenialsHandler, type DenialsHandlerDeps } from "../alerts/denials";
+import { requireOwner } from "../auth/session";
 import { config } from "../config";
 import { createRateLimiter } from "../merchants/ratelimit";
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -51,6 +55,32 @@ export function indexerHandlers(): IndexerHandlers {
       log: (m, x) => console.warn(m, x ?? ""),
     },
     cronSecret: process.env.CRON_SECRET,
+    sessionOwner: (req) => requireOwner(req, process.env.MOORING_AUTH_SECRET, Math.floor(Date.now() / 1000))?.owner ?? null,
   });
   return memo;
+}
+
+const SIGNER_TTL_MS = 60_000;
+const signers = new Map<string, { signer: string; until: number }>();
+
+/** The card's current agent signer, cached for a minute so reports do not each cost an RPC read. */
+async function readSigner(card: string): Promise<string> {
+  const hit = signers.get(card);
+  if (hit && hit.until > Date.now()) return hit.signer;
+  const signer = StrKey.encodeEd25519PublicKey((await readInfo(card)).signer);
+  if (signers.size >= 10_000) signers.clear();
+  signers.set(card, { signer, until: Date.now() + SIGNER_TTL_MS });
+  return signer;
+}
+
+let denials: ReturnType<typeof createDenialsHandler> | null = null;
+
+export function denialsHandler(defer: DenialsHandlerDeps["defer"]): ReturnType<typeof createDenialsHandler> {
+  denials ??= createDenialsHandler({
+    sql: getSql,
+    readSigner,
+    limiter: createRateLimiter({ limit: 60, windowMs: 60_000 }),
+    defer,
+  });
+  return denials;
 }
