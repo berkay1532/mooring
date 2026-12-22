@@ -19,6 +19,20 @@ function denialTitle(reason: string): string {
   return known.code === "unknown" ? "A payment was refused" : known.title;
 }
 
+/** Agent-supplied text for a mail line: one line, at most `max` characters. */
+const oneLine = (s: string): string => s.replace(/\p{Cc}+/gu, " ");
+
+/** A known code reads as its title; anything else is shown as a short code. */
+function denialReason(reason: string): string {
+  if (GUARD_REASONS.has(reason) || explainDenial({ code: reason }).code !== "unknown") return denialTitle(reason);
+  return `unknown reason (${oneLine(reason).slice(0, 64)})`;
+}
+
+const shortUrl = (url: string): string => {
+  const line = oneLine(url);
+  return line.length > 120 ? `${line.slice(0, 119)}…` : line;
+};
+
 function describe({ kind, data }: AlertEvent): { title: string; lines: string[] } {
   switch (kind) {
     case "threshold":
@@ -34,8 +48,8 @@ function describe({ kind, data }: AlertEvent): { title: string; lines: string[] 
       return {
         title: denialTitle(data.reason),
         lines: [
-          `A payment of ${data.amount} USDC to ${data.payTo} was refused (${data.reason}).`,
-          ...(data.url ? [`Service: ${data.url}`] : []),
+          `A payment of ${data.amount} USDC to ${oneLine(data.payTo)} was refused: ${denialReason(data.reason)}.`,
+          ...(data.url ? [`Service: ${shortUrl(data.url)}`] : []),
         ],
       };
     case "test":

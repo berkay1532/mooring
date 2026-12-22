@@ -174,6 +174,32 @@ describe("renderAlert", () => {
     expect(renderAlert(event("brand_new_code"), ctx).subject).toBe("[Mooring] A payment was refused — research");
   });
 
+  it("prints a known reason as its title and an unknown one as a truncated code", () => {
+    const known = renderAlert(event("over_budget"), ctx).text;
+    expect(known).toContain("was refused: The card's budget for this period is used up.");
+    expect(known).not.toContain("over_budget");
+    const unknown = renderAlert(event("z".repeat(200)), ctx).text;
+    expect(unknown).toContain(`was refused: unknown reason (${"z".repeat(64)}).`);
+    expect(unknown).not.toContain("z".repeat(65));
+  });
+
+  it("truncates a long service URL to 120 characters", () => {
+    const e = evaluateDenial({ settings: settings(), denial: denial({ url: `https://x/${"a".repeat(300)}` }) })[0];
+    const line = renderAlert(e, ctx).text.split("\n").find((l) => l.startsWith("Service: "))!;
+    expect(line.slice("Service: ".length)).toHaveLength(120);
+    expect(line.endsWith("…")).toBe(true);
+  });
+
+  it("renders low balance and budget alerts", () => {
+    const [low, budget] = run(settings({ lowBalance: 20_000_000n }), [payment()], info({ balance: 10_000_000n, spent: 80_000_000n }));
+    const lowText = renderAlert(low, ctx);
+    expect(lowText.subject).toBe("[Mooring] Low balance — research");
+    expect(lowText.text).toContain("The card holds 1 USDC, below your limit of 2 USDC.");
+    const budgetText = renderAlert(budget, ctx);
+    expect(budgetText.subject).toBe("[Mooring] 80 % of the period budget used — research");
+    expect(budgetText.text).toContain("8 of 10 USDC is spent in this period.");
+  });
+
   it("escapes HTML and keeps the subject on one line", () => {
     const e = evaluateDenial({ settings: settings(), denial: denial({ url: "https://x/<script>" }) })[0];
     const r = renderAlert(e, { ...ctx, label: "a\r\nBcc: <b>" });

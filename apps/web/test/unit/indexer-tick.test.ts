@@ -114,11 +114,12 @@ describe("indexer/tick", () => {
     expect(full.calls.some((c) => (c.endLedger ?? 0) - (c.startLedger ?? 0) === 1)).toBe(true);
   });
 
-  it("hands new payments to onPayments, awaits it, and survives a throw", async () => {
+  it("calls onPayments once, after the lock is released, with every page's payments, and survives a throw", async () => {
     const own = await testDb();
     try {
       const { rpc } = fakeRpc({ oldest: 5_880_000, latest: 5_920_000 });
-      const seen: NewPayment[] = [];
+      const batches: NewPayment[][] = [];
+      const locks: unknown[] = [];
       const logged: string[] = [];
       const r = await tick(
         {
@@ -128,17 +129,34 @@ describe("indexer/tick", () => {
           usdc: USDC,
           log: (m) => void logged.push(m),
           onPayments: async (payments) => {
-            expect(payments.length).toBeGreaterThan(0);
+            locks.push((await getState(own)).tick_lock);
             await new Promise((resolve) => setTimeout(resolve, 5));
-            seen.push(...payments);
+            batches.push(payments);
             throw new Error("mail down");
           },
         },
-        { chunkLedgers: 10_000, maxPages: 10 },
+        { chunkLedgers: 1_000, maxPages: 50 },
       );
       expect(r).toMatchObject({ caughtUp: true, written: 15 });
-      expect(seen.map((p) => p.card)).toContain(CBI3);
+      expect(batches).toHaveLength(1);
+      expect(locks).toEqual([null]);
+      const stored = await own.query<{ n: number }>("select count(*)::int as n from payments");
+      expect(batches[0]).toHaveLength(stored[0].n);
       expect(logged).toContain("indexer: onPayments failed");
+    } finally {
+      await own.close();
+    }
+  });
+
+  it("still hands over the committed pages' payments when a later page fails", async () => {
+    const own = await testDb();
+    try {
+      const last = Math.max(...ALL.map((e) => e.ledger));
+      const { rpc } = fakeRpc({ oldest: 5_880_000, latest: last + 5_000, failWith: (req) => ((req.startLedger ?? 0) > last ? new Error("boom") : null) });
+      const seen: NewPayment[] = [];
+      const deps = { sql: own, rpc, factory: FACTORY, usdc: USDC, onPayments: async (p: NewPayment[]) => void seen.push(...p) };
+      await expect(tick(deps, { chunkLedgers: 1_000, maxPages: 100 })).rejects.toThrow("boom");
+      expect(seen.length).toBeGreaterThan(0);
     } finally {
       await own.close();
     }

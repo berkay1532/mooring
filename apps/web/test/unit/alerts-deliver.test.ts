@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { sendEmail } from "../../lib/alerts/email";
 import { runDenialAlert, runPaymentAlerts, type AlertDeps } from "../../lib/alerts/run";
-import { listAlertLog, setEmailVerified, upsertAlertSettings } from "../../lib/alerts/store";
+import { countAlertsSince, listAlertLog, setEmailVerified, upsertAlertSettings } from "../../lib/alerts/store";
 import { createGuardedFetch, sendWebhook } from "../../lib/alerts/webhook";
 import { insertCard } from "../../lib/indexer/store";
 import type { Denial, NewPayment } from "../../lib/indexer/types";
@@ -147,26 +147,25 @@ describe("alert delivery", () => {
     expect(await rows()).toHaveLength(2);
   });
 
-  it("an unverified address is skipped; the webhook still goes out", async () => {
+  it("an unverified address writes no row and keeps the key free; the webhook still goes out", async () => {
     await settings(false);
     const { fn, calls } = fakeFetch();
     await runPaymentAlerts(deps(fn), [payment()]);
     expect(calls.map((c) => c.url)).toEqual([HOOK]);
-    expect(await rows()).toEqual([
-      ["email", "skipped", "email_unverified"],
-      ["webhook", "sent", null],
-    ]);
+    expect(await rows()).toEqual([["webhook", "sent", null]]);
+
+    // Confirmed later: the same alert can still be mailed, and the webhook is not repeated.
+    await setEmailVerified(db, CARD, "a@example.com");
+    await runPaymentAlerts(deps(fn), [payment()]);
+    expect(calls.map((c) => c.url)).toEqual([HOOK, "https://api.resend.com/emails"]);
   });
 
-  it("without an API key e-mail is disabled; the webhook still goes out", async () => {
+  it("without an API key no e-mail row is written; the webhook still goes out", async () => {
     await settings();
     const { fn, calls } = fakeFetch();
     await runPaymentAlerts(deps(fn, { resendApiKey: undefined }), [payment()]);
     expect(calls.map((c) => c.url)).toEqual([HOOK]);
-    expect(await rows()).toEqual([
-      ["email", "skipped", "email_disabled"],
-      ["webhook", "sent", null],
-    ]);
+    expect(await rows()).toEqual([["webhook", "sent", null]]);
   });
 
   it("a timeout is logged as failed with a detail", async () => {
@@ -226,6 +225,68 @@ describe("alert delivery", () => {
     await runDenialAlert(deps(fn), { ...d, id: "d2", ts: new Date("2026-12-22T11:30:00Z") });
     expect(calls).toHaveLength(2);
     expect(await rows()).toHaveLength(2);
+  });
+
+  it("reads the card once for two payments", async () => {
+    await settings();
+    const { fn, calls } = fakeFetch();
+    await runPaymentAlerts(deps(fn), [payment(), payment({ eventId: "e2", txHash: "tx2" })]);
+    expect(reads).toEqual([CARD]);
+    expect(calls).toHaveLength(4);
+  });
+
+  it("a failed webhook does not affect the e-mail", async () => {
+    await settings();
+    const { fn } = fakeFetch((url) => (url === HOOK ? new Response(null, { status: 500 }) : Response.json({ id: "re_1" })));
+    await runPaymentAlerts(deps(fn), [payment()]);
+    expect(await rows()).toEqual([
+      ["email", "sent", null],
+      ["webhook", "failed", "HTTP 500"],
+    ]);
+  });
+
+  const webhookOnly = () => upsertAlertSettings(db, { card: CARD, owner: OWNER, webhookUrl: HOOK, thresholdAmount: 1n });
+  const denialTo = (n: number): Denial => ({ id: `d${n}`, card: CARD, ts: new Date(), payTo: `GSHOP${n}`, url: null, amount: 1n, reason: "over_budget", agent: "G" });
+
+  it("caps denial alerts at 10 per card per hour", async () => {
+    await webhookOnly();
+    const { fn, calls } = fakeFetch();
+    for (let n = 0; n < 11; n++) await runDenialAlert(deps(fn), denialTo(n));
+    expect(calls).toHaveLength(10);
+    expect(await rows()).toHaveLength(10);
+    expect(logs).toContainEqual(["denial alerts capped", { card: CARD }]);
+
+    // Alerts older than an hour no longer count.
+    await db.query("update alert_log set created_at = now() - interval '61 minutes' where dedupe_key like $1", ["%:GSHOP0:%"]);
+    await runDenialAlert(deps(fn), denialTo(11));
+    expect(calls).toHaveLength(11);
+    await runDenialAlert(deps(fn, { now: () => Date.now() + 2 * 3_600_000 }), denialTo(12));
+    expect(calls).toHaveLength(12);
+  });
+
+  it("caps threshold alerts at 20 per card per hour", async () => {
+    await webhookOnly();
+    const { fn, calls } = fakeFetch();
+    await runPaymentAlerts(
+      deps(fn),
+      Array.from({ length: 21 }, (_, n) => payment({ eventId: `e${n}`, txHash: `tx${n}` })),
+    );
+    expect(calls).toHaveLength(20);
+    expect(await countAlertsSince(db, CARD, "threshold", new Date(0))).toBe(20);
+    expect(logs).toContainEqual(["threshold alerts capped", { card: CARD }]);
+  });
+
+  it("past the deadline nothing is claimed and the dropped events are counted", async () => {
+    await settings();
+    const { fn, calls } = fakeFetch();
+    const two = [payment(), payment({ eventId: "e2", txHash: "tx2" })];
+    await runPaymentAlerts(deps(fn), two, Date.now() - 1);
+    expect(calls).toEqual([]);
+    expect(await rows()).toEqual([]);
+    expect(logs).toContainEqual(["alerts: deadline reached, events dropped", { dropped: 2 }]);
+
+    await runPaymentAlerts(deps(fn), two, Date.now() + 20_000);
+    expect(calls).toHaveLength(4);
   });
 
   it("sendEmail returns the id", async () => {

@@ -15,7 +15,10 @@ export interface TickDeps {
   now?: () => number;
   /** Fills `cards.label` for a newly created card (the label is a constructor argument, not an event). */
   readLabel?: ReadLabel;
-  /** Gets the payments each page inserted (alerts). Awaited; a throw is logged and never fails the tick. */
+  /**
+   * Gets the payments the tick inserted (alerts), once, after the lock is
+   * released. Awaited; a throw is logged and never fails the tick.
+   */
   onPayments?: (payments: NewPayment[]) => Promise<void>;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
 }
@@ -96,6 +99,7 @@ export async function tick(deps: TickDeps, opts: TickOptions = {}): Promise<Tick
     return { skipped: "locked", pages: 0, events: 0, written: 0, lastLedger: null, caughtUp: false, durationMs: now() - started };
   }
   const result: TickResult = { pages: 0, events: 0, written: 0, lastLedger: null, caughtUp: false, durationMs: 0 };
+  const payments: NewPayment[] = [];
   try {
     const state = await getState(deps.sql);
     const bounds = await deps.rpc.getLedgerBounds();
@@ -136,20 +140,22 @@ export async function tick(deps: TickDeps, opts: TickOptions = {}): Promise<Tick
       result.written += applied.written;
       result.lastLedger = end - 1;
       await setCursor(deps.sql, { cursor: page.cursor ?? null, lastLedger: end - 1 });
-      // After the cursor, so a slow or killed delivery never holds back ingestion.
-      if (deps.onPayments && applied.payments.length > 0) {
-        try {
-          await deps.onPayments(applied.payments);
-        } catch (e) {
-          log("indexer: onPayments failed", { error: e instanceof Error ? e.message : String(e) });
-        }
-      }
+      for (const p of applied.payments) payments.push(p);
       pos = end;
     }
     result.caughtUp = pos > bounds.latest;
     await markTick(deps.sql);
   } finally {
     await unlock(deps.sql);
+    // Outside the lock, so slow delivery never holds up another tick. In `finally`:
+    // pages committed before a failure are not returned as new again.
+    if (deps.onPayments && payments.length > 0) {
+      try {
+        await deps.onPayments(payments);
+      } catch (e) {
+        log("indexer: onPayments failed", { error: e instanceof Error ? e.message : String(e) });
+      }
+    }
     result.durationMs = now() - started;
   }
   return result;

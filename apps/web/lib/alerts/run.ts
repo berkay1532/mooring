@@ -11,7 +11,7 @@ import type { AlertChannel, AlertSettings, Denial, NewPayment } from "../indexer
 import { sendEmail } from "./email";
 import { alertablePayments, evaluateDenial, evaluatePayments, type AlertEvent } from "./evaluate";
 import { renderAlert, type RenderedAlert } from "./render";
-import { getAlertSettings, getAlertSettingsForCards, recordAlert, updateAlertStatus } from "./store";
+import { countAlertsSince, getAlertSettings, getAlertSettingsForCards, recordAlert, updateAlertStatus } from "./store";
 import { sendWebhook } from "./webhook";
 
 export interface AlertDeps {
@@ -21,7 +21,7 @@ export interface AlertDeps {
   fetch: typeof globalThis.fetch;
   /** Used for owner-supplied webhook URLs; production passes the SSRF-guarded fetch. Defaults to `fetch`. */
   webhookFetch?: typeof globalThis.fetch;
-  /** Without it e-mail is recorded as `skipped` / `email_disabled`. */
+  /** Without it no e-mail is sent or logged. */
   resendApiKey?: string;
   from: string;
   appUrl: string;
@@ -30,6 +30,20 @@ export interface AlertDeps {
   /** Per delivery and for the card read. */
   timeoutMs?: number;
   log?: (message: string, extra?: Record<string, unknown>) => void;
+}
+
+/** Alerts per card per hour, for the kinds an agent or a busy card can multiply. */
+const HOURLY_CAPS: Partial<Record<AlertEvent["kind"], number>> = { denial: 10, threshold: 20 };
+/** How long one payment batch may keep starting deliveries. */
+export const DELIVERY_BUDGET_MS = 20_000;
+
+async function capped(deps: AlertDeps, event: AlertEvent): Promise<boolean> {
+  const cap = HOURLY_CAPS[event.kind];
+  if (cap === undefined) return false;
+  const since = new Date((deps.now ?? Date.now)() - 3_600_000);
+  if ((await countAlertsSince(deps.sql, event.card, event.kind, since)) < cap) return false;
+  deps.log?.(`${event.kind} alerts capped`, { card: event.card });
+  return true;
 }
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -50,11 +64,9 @@ async function deliverChannel(
   rendered: RenderedAlert,
   channel: AlertChannel,
 ): Promise<void> {
-  const skip =
-    channel !== "email" ? null : !settings.emailVerifiedAt ? "email_unverified" : !deps.resendApiKey ? "email_disabled" : null;
   const key = { dedupeKey: event.dedupeKey, channel };
-  if (!(await recordAlert(deps.sql, { ...key, card: event.card, kind: event.kind, status: "skipped", detail: skip }))) return;
-  if (skip) return;
+  // `skipped` until the outcome is known.
+  if (!(await recordAlert(deps.sql, { ...key, card: event.card, kind: event.kind, status: "skipped" }))) return;
 
   const common = { timeoutMs: deps.timeoutMs };
   const result =
@@ -84,11 +96,14 @@ async function deliverChannel(
   });
 }
 
-/** Sends one event on every configured channel. */
+/**
+ * Sends one event on every usable channel. An unverified address, or no API
+ * key, leaves the e-mail key unclaimed so a later evaluation can still send it.
+ */
 export async function deliverAlert(deps: AlertDeps, settings: AlertSettings, event: AlertEvent, label: string | null): Promise<void> {
   const rendered = renderAlert(event, { label, appUrl: deps.appUrl });
   const channels: AlertChannel[] = [];
-  if (settings.email) channels.push("email");
+  if (settings.email && settings.emailVerifiedAt && deps.resendApiKey) channels.push("email");
   if (settings.webhookUrl && settings.webhookSecret) channels.push("webhook");
   await Promise.all(
     channels.map(async (channel) => {
@@ -101,7 +116,11 @@ export async function deliverAlert(deps: AlertDeps, settings: AlertSettings, eve
   );
 }
 
-export async function runPaymentAlerts(deps: AlertDeps, payments: NewPayment[]): Promise<void> {
+/** `deadline` (Unix ms): no event is claimed past it; the rest are dropped and counted. */
+export async function runPaymentAlerts(deps: AlertDeps, payments: NewPayment[], deadline?: number): Promise<void> {
+  const now = deps.now ?? Date.now;
+  const until = deadline ?? now() + DELIVERY_BUDGET_MS;
+  let dropped = 0;
   try {
     const cards = [...new Set(payments.filter((p) => p.direction === "out").map((p) => p.card))];
     const rows = await getAlertSettingsForCards(deps.sql, cards);
@@ -122,11 +141,17 @@ export async function runPaymentAlerts(deps: AlertDeps, payments: NewPayment[]):
             payments: own,
             info,
             ownerAddress: info?.owner ?? settings.owner,
-            now: (deps.now ?? Date.now)(),
+            now: now(),
           });
           if (events.length === 0) return;
           const label = info?.label || (await getCard(deps.sql, card))?.label || null;
-          for (const event of events) await deliverAlert(deps, settings, event, label);
+          for (const [i, event] of events.entries()) {
+            if (now() >= until) {
+              dropped += events.length - i;
+              break;
+            }
+            if (!(await capped(deps, event))) await deliverAlert(deps, settings, event, label);
+          }
         } catch (e) {
           deps.log?.("alerts: evaluation failed", { card, error: message(e) });
         }
@@ -135,6 +160,7 @@ export async function runPaymentAlerts(deps: AlertDeps, payments: NewPayment[]):
   } catch (e) {
     deps.log?.("alerts: payment alerts failed", { error: message(e) });
   }
+  if (dropped > 0) deps.log?.("alerts: deadline reached, events dropped", { dropped });
 }
 
 export async function runDenialAlert(deps: AlertDeps, denial: Denial): Promise<void> {
@@ -144,7 +170,9 @@ export async function runDenialAlert(deps: AlertDeps, denial: Denial): Promise<v
     const events = evaluateDenial({ settings, denial });
     if (events.length === 0) return;
     const label = (await getCard(deps.sql, denial.card))?.label || null;
-    for (const event of events) await deliverAlert(deps, settings, event, label);
+    for (const event of events) {
+      if (!(await capped(deps, event))) await deliverAlert(deps, settings, event, label);
+    }
   } catch (e) {
     deps.log?.("alerts: denial alert failed", { card: denial.card, error: message(e) });
   }

@@ -196,4 +196,45 @@ describe("indexer/handlers", () => {
     expect(res.headers.get("x-mooring-index-stale")).toBe("1");
     expect((await res.json()).stale).toBe(true);
   });
+
+  it("reads only schedule onPayments through defer; the cron tick awaits it", async () => {
+    const all = rpcEvents as RpcEventLike[];
+    const latest = Math.max(...all.map((e) => e.ledger));
+    const rpc: EventsRpc = {
+      getLedgerBounds: async () => ({ latest, oldest: latest - 40_000 }),
+      getEvents: async (req) => ({
+        events: all.filter((e) => e.ledger >= (req.startLedger ?? 0) && e.ledger < (req.endLedger ?? Infinity)),
+        cursor: "x",
+        latestLedger: latest,
+        oldestLedger: latest - 40_000,
+      }),
+    };
+    for (const route of ["read", "cron"] as const) {
+      const own = await testDb();
+      try {
+        const deferred: Array<() => Promise<void>> = [];
+        let calls = 0;
+        const h = createIndexerHandlers({
+          ...deps,
+          sql: () => own,
+          tick: { rpc, factory: FACTORY, usdc: USDC, onPayments: async () => void calls++ },
+          defer: (fn) => void deferred.push(fn),
+          readTick: { chunkLedgers: 50_000 },
+          cronTick: { chunkLedgers: 50_000 },
+        });
+        if (route === "read") {
+          expect((await h.cards(get(`/api/cards?owner=${OWNER}`))).status).toBe(200);
+          expect(calls).toBe(0);
+          expect(deferred).toHaveLength(1);
+          await deferred[0]();
+        } else {
+          expect((await h.tick(get("/api/indexer/tick", { authorization: "Bearer s3cret" }))).status).toBe(200);
+          expect(deferred).toHaveLength(0);
+        }
+        expect(calls).toBe(1);
+      } finally {
+        await own.close();
+      }
+    }
+  });
 });

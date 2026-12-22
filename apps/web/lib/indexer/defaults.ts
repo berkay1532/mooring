@@ -1,8 +1,9 @@
 /** Production wiring for the indexer handlers — kept out of the route files so they stay one-liners. */
 import { StrKey } from "@stellar/stellar-sdk";
+import { after } from "next/server";
 
 import { createDenialsHandler, type DenialsHandlerDeps } from "../alerts/denials";
-import { runDenialAlert, runPaymentAlerts, type AlertDeps } from "../alerts/run";
+import { DELIVERY_BUDGET_MS, runDenialAlert, runPaymentAlerts, type AlertDeps } from "../alerts/run";
 import { createGuardedFetch } from "../alerts/webhook";
 import { requireOwner } from "../auth/session";
 import { config } from "../config";
@@ -49,12 +50,14 @@ export function indexerHandlers(): IndexerHandlers {
   if (memo) return memo;
   memo = createIndexerHandlers({
     sql: getSql,
+    // Request-scoped by Next, so this one wiring serves every route that reads.
+    defer: (fn) => after(fn),
     tick: {
       rpc: jsonRpc(config.rpcUrl),
       factory: config.factory,
       usdc: config.usdc,
       readLabel,
-      onPayments: (payments) => runPaymentAlerts(alertDeps(), payments),
+      onPayments: (payments) => runPaymentAlerts(alertDeps(), payments, Date.now() + DELIVERY_BUDGET_MS),
       log: logWarn,
     },
     limiter: createRateLimiter({ limit: 120, windowMs: 60_000 }),

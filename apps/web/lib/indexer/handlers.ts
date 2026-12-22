@@ -29,6 +29,11 @@ export interface IndexerHandlerDeps {
   cronSecret?: string;
   /** The signed-in owner of a request (session cookie), or null. Without it nobody is an owner. */
   sessionOwner?: (req: Request) => string | null;
+  /**
+   * Runs work after the response (production: Next's `after`). Ticks run by a
+   * read only schedule `tick.onPayments` through it; the cron tick awaits it.
+   */
+  defer?: (fn: () => Promise<void>) => void;
   enabled?: () => boolean;
   freshnessMs?: number;
   readTick?: TickOptions;
@@ -65,8 +70,24 @@ export function createIndexerHandlers(deps: IndexerHandlerDeps) {
     return null;
   }
 
+  const defer = deps.defer ?? ((fn: () => Promise<void>) => void fn());
+  const { onPayments } = deps.tick;
+  const readTickDeps: IndexerHandlerDeps["tick"] = {
+    ...deps.tick,
+    onPayments:
+      onPayments &&
+      (async (payments) =>
+        defer(async () => {
+          try {
+            await onPayments(payments);
+          } catch (e) {
+            deps.tick.log?.("indexer: onPayments failed", { error: e instanceof Error ? e.message : String(e) });
+          }
+        })),
+  };
+
   async function fresh(sql: SqlClient): Promise<Record<string, string>> {
-    const f = await ensureFresh({ ...deps.tick, sql }, freshnessMs, deps.readTick ?? { budgetMs: 8_000, maxPages: 5 });
+    const f = await ensureFresh({ ...readTickDeps, sql }, freshnessMs, deps.readTick ?? { budgetMs: 8_000, maxPages: 5 });
     return { "cache-control": "private, max-age=5", ...(f.stale ? { "x-mooring-index-stale": "1" } : {}) };
   }
 
