@@ -772,7 +772,7 @@ ts,kind,amount_usdc,counterparty,merchant_name,tx_hash,ledger,details
 
 In that file four events from 2026-11-23/24 (`created`, `funded`, `merchant_added` and one `payment`)
 appear twice each: the history import and the RPC path had stored them under two event ids. Since PR F
-(#TBD) the activity feed and the CSV list such an event once, and the import no longer inserts an
+(#35) the activity feed and the CSV list such an event once, and the import no longer inserts an
 event the RPC path has stored. The stored rows were not deleted.
 
 **E-mail channel:** not exercised. No Resend key was configured for this run; a real alert e-mail is
