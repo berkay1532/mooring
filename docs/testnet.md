@@ -742,7 +742,8 @@ The refusal (call 3), as returned to the agent:
 
 `explain_denial {code: "not_allowlisted"}` returns the title, cause, fix and `retry` for that code.
 `explain_denial {text: "payment rejected: invalid_exact_stellar_payload_fee_exceeds_maximum"}` returned
-`unknown` at the time of this run. A dedicated `fee_ceiling` code for that text is part of PR F.
+`unknown` at the time of this run. PR F (#TBD) added the code `fee_ceiling` for that text (retry
+`later`), with the cause and the way out.
 
 ### Alerts
 
@@ -769,8 +770,10 @@ the x402 retry settled. Header:
 ts,kind,amount_usdc,counterparty,merchant_name,tx_hash,ledger,details
 ```
 
-A known, older indexer wart is visible in it: four events from 2026-11-23/24 (`created`, `funded`,
-`merchant_added` and one `payment`) appear twice each, stored under two event ids.
+In that file four events from 2026-11-23/24 (`created`, `funded`, `merchant_added` and one `payment`)
+appear twice each: the history import and the RPC path had stored them under two event ids. Since PR F
+(#TBD) the activity feed and the CSV list such an event once, and the import no longer inserts an
+event the RPC path has stored. The stored rows were not deleted.
 
 **E-mail channel:** not exercised. No Resend key was configured for this run; a real alert e-mail is
 owner-side pending.
@@ -799,15 +802,21 @@ rpc_required: stellar:pubnet needs an RPC URL (--rpc or MOORING_RPC_URL); pick a
 
 ### Finding: the TTL rent extension and the facilitator fee ceiling
 
-The card extends its instance TTL when less than about one day (17 280 ledgers) remains, up to about 30
-days (518 400 ledgers). On Soroban that host call also extends the contract **code** entry, which every
-card shares. Rent is charged for the extension delta × entry size, so whichever call first crosses the
-threshold pays most of it. Verified on the testnet RPC:
+Two ledger entries with a TTL each are behind a card payment: the card's instance, and the contract
+**code** entry, which every card shares. A call extends an entry only when that entry has less than
+about one day (17 280 ledgers) left, up to about 30 days (518 400 ledgers); an entry whose TTL ran out
+is archived and restored by the next call that uses it. Rent is charged for the ledgers added × entry
+size to the transaction that causes it, and the code is most of the size. Read from the testnet RPC:
 
 | Transaction | Charged | Of which rent (`rent_fee_charged`) |
 |---|---|---|
-| MPP payment, agent-paid [`03696f9d…7be7`](https://stellar.expert/explorer/testnet/tx/03696f9df6ce41de54e75e82c83befcd3aa1511d43b2d0172c59d207f7b77be7) | 244 497 251 stroops (≈24.45 XLM) | 244 457 280 (30-day instance + code extension); non-refundable resource fee 39 265 |
+| MPP payment, agent-paid [`03696f9d…7be7`](https://stellar.expert/explorer/testnet/tx/03696f9df6ce41de54e75e82c83befcd3aa1511d43b2d0172c59d207f7b77be7) | 244 497 251 stroops (≈24.45 XLM) | 244 457 280 (instance and shared code restored); non-refundable resource fee 39 265 |
 | Next payment, x402 [`e2f9d08a…2188`](https://stellar.expert/explorer/testnet/tx/e2f9d08a690c187365686a9ed4db5ec36920ebf995d38bac288fff5bb45f2188) | 12 315 stroops | 1 467 |
+
+The MPP transaction **restored** both entries: its `archived_soroban_entries` lists two footprint
+entries, and its result meta marks the card instance and the card code as restored, live until ledger
+6 496 567. That is the network's minimum persistent TTL (120 960 ledgers, ≈7 days) counted from ledger
+6 375 608, not the card's own 30-day extension.
 
 The x402 attempt made before the MPP payment was refused by the OZ facilitator
 (`invalid_exact_stellar_payload_fee_exceeds_maximum`, library default ceiling 50 000 stroops) because
@@ -815,11 +824,13 @@ the facilitator would have had to sponsor that rent.
 
 Consequences:
 
-1. Roughly every 30 days of liveness, the first transfer through the fleet carries a ≈24 XLM (testnet
-   prices) rent extension that x402 cannot pay. It needs an agent-paid MPP payment or an owner call
-   (`stellar contract extend` on the card is the explicit way).
-2. This is not an idle-card-only problem: busy cards cross the threshold too. A call made earlier
-   extends nothing.
+1. A payment that restores or extends these entries cannot go over x402. It needs an agent-paid MPP
+   payment, or the owner extending the entries beforehand (`stellar contract extend`).
+2. This is not an idle-card-only problem. About every 30 days the shared code entry, and each card's
+   instance, drops below the threshold, and the first call after that pays the extension; a call made
+   earlier extends nothing. An extension to 30 days covers more ledgers than this restore did and has
+   not been measured.
+3. A new or restored entry starts with ≈7 days, so a card left unused for a week can be archived.
 
 Preflight shows the number before paying. Planned for v2, after the audit: keep the code entry alive
 from one operator-paid maintenance call and shorten the per-card extension, so that no payment carries
@@ -827,7 +838,8 @@ the code rent. See also [`mainnet-runbook.md`](mainnet-runbook.md).
 
 The run also showed that refusals at the `simulate` stage were not classified by `pay()`: the RPC error
 is now only `HostError: Error(Auth, InvalidAction)` and the card's own error is in the diagnostic events.
-The fix is part of PR F.
+Since PR F (#TBD) `pay()` reads those events for x402 and MPP: such a refusal is a `CardPolicyDenied`
+at stage `simulate`, with the merchant, the amount and a `denied` receipt.
 
 ### Owner-side pending
 

@@ -31,8 +31,6 @@ Code work that must be merged before the deploy (it does not exist yet):
   and neither `apps/web/scripts/indexer-backfill.ts` nor `apps/web/lib/indexer/defaults.ts`
   overrides them. Both need `expertNetwork: "public"` and `horizonBase: "https://horizon.stellar.org"`
   for a pubnet build.
-- **Network banner** (`apps/web/components/layout/NetworkBanner.tsx`) says on every pubnet build that
-  the factory is not deployed and cards cannot be created. Make it depend on the factory address.
 - **App domain.** `mooring pay` sends denial reports to `https://app.mooring.live` and has no option
   to change it, and `Allow it:` links default to the same host. Decide whether the pubnet app takes
   that domain (testnet moves) or the CLI and agent kit gain an app URL setting first.
@@ -68,16 +66,27 @@ Do not skip ahead: each step uses the output of the one before.
    ```
    Record the factory address, the transaction hash and its ledger.
 3. **Client constant.** Add `KNOWN_DEPLOYMENTS["stellar:pubnet"]` (`factory`, `usdc`,
-   `cardWasmHash`) in `packages/x402-client/src/deployments.ts`, and update the lock message and docs
-   that say there is no pubnet factory. PR, CI, merge.
+   `cardWasmHash`) in `packages/x402-client/src/deployments.ts`, and update every copy of "there is
+   no pubnet factory":
+   - `packages/x402-client/src/network.ts`: `MESSAGES.pubnet_locked`;
+   - `packages/create-mooring-agent/src/index.ts`: `PUBNET_LOCKED`, the kit's copy of that message
+     (a test compares the two);
+   - `packages/cli/src/preflight.ts`: `PUBNET_NO_CARD_NOTE`;
+   - `apps/web/components/wizard/ConfirmStep.tsx`: the note under the disabled create button, and
+     `apps/web/components/layout/NetworkBanner.tsx`: `NO_FACTORY_NOTICE`. Both show only while
+     `NEXT_PUBLIC_FACTORY_ADDRESS` is empty, so they disappear with step 6; check the wording;
+   - the README files of the client, the CLI, the kit and its `template/`, and
+     `docs/x402-integration.md`.
+
+   `grep -rniE "factory (is )?not deployed|no mooring factory" packages apps docs` finds them. PR, CI, merge.
 4. **Publish packages** under new versions (bump them in the same PR), the client first, each with
    the owner's npm OTP:
    ```sh
    npm run build
    npm publish -w packages/x402-client --access public
    npm publish -w packages/cli --access public
-   npm publish -w packages/mcp --access public
    npm publish -w packages/create-mooring-agent --access public
+   npm publish -w packages/mcp --access public
    ```
 5. **Database.** Create a **new** Neon database for pubnet (Vercel → Storage → Create Database →
    Neon). The schema has no network column, so it cannot be shared with testnet. Apply the schema
@@ -100,7 +109,8 @@ Do not skip ahead: each step uses the output of the one before.
    | `RESEND_API_KEY`, `ALERT_FROM_EMAIL` | see [alerts.md](alerts.md#operator-setup) |
 
    Never set `MOORING_RESOLVER_ALLOW_LOCAL` on Vercel. With an empty factory address the app
-   disables card creation and the indexer answers `503 no_factory`.
+   disables card creation and the indexer answers `503 no_factory`. The alert and denial-report
+   routes do not depend on the factory address: they verify the card's WASM hash or signer on chain.
 7. **DNS** (only for a new host): Vercel → Project → Settings → Domains → add it, then create the
    `CNAME` it names at the DNS provider.
 8. **Indexer backfill** from the factory's first ledger ([indexer.md](indexer.md#backfill-one-time-history-import)),
@@ -160,8 +170,8 @@ From preflight and testnet measurements. Mainnet resource and rent fees have **n
 | Enforcing preflight, testnet (2026-12-22) | 17 229 stroops |
 | `@x402/stellar` facilitator default ceiling | 50 000 stroops |
 
-Only an enforcing figure (signed with the agent key) is comparable with these. An unsigned
-simulation is not a lower bound: it includes nonce rent and asks ≈1 000 000 stroops.
+Only an enforcing figure (signed with the agent key) is comparable with these. The preflight's
+unsigned flow section is not a fee estimate.
 
 Who pays: x402, the facilitator; MPP charge, the agent account; owner calls, the owner.
 
@@ -170,19 +180,34 @@ Who pays: x402, the facilitator; MPP charge, the agent account; owner calls, the
 The facilitator refuses a payment whose simulation-derived fee exceeds its ceiling, with
 `invalid_exact_stellar_payload_fee_exceeds_maximum`. Nothing is submitted.
 
-The card extends its instance and code TTL only on a call made when less than 17 280 ledgers
-(≈1 day) remain, and then to 518 400 ledgers (≈30 days). Constants: `INSTANCE_TTL_THRESHOLD` and
-`INSTANCE_TTL_EXTEND_TO` in `contracts/card/src/lib.rs`. Whichever transfer makes that call carries
-the rent for the extension, far above the ceiling. An earlier payment does not reset the TTL, so
-this applies to busy cards too, about once every 29 days, and x402 cannot carry the extension.
+A payment depends on two ledger entries with a TTL each: the card's **instance**, and the card
+**code**, one entry shared by every card. A call from a card extends each of them only when that
+entry itself has less than 17 280 ledgers (≈1 day) left, and then to 518 400 ledgers (≈30 days).
+Constants: `INSTANCE_TTL_THRESHOLD` and `INSTANCE_TTL_EXTEND_TO` in `contracts/card/src/lib.rs`.
+An entry whose TTL ran out is archived, and the next call that uses it restores it. The rent for
+either is charged to the transaction that causes it:
 
-Observed on testnet on 2026-12-22, on a card idle since 2026-11-28: the x402 payment was refused;
-one agent-paid MPP payment
-(tx `03696f9df6ce41de54e75e82c83befcd3aa1511d43b2d0172c59d207f7b77be7`) paid the extension and was
-charged 244 457 280 stroops of rent (≈24.4 XLM); the enforcing simulation then measured 17 229
-stroops and the x402 payment settled
-(tx `e2f9d08a690c187365686a9ed4db5ec36920ebf995d38bac288fff5bb45f2188`). Budget XLM for this on the
-account that will pay it; the mainnet amount has to be measured.
+- The first call from **any** card after the shared code entry crosses the threshold (or is
+  archived) pays for the code, which is most of the rent; the other cards then pay nothing for it.
+- Each card's first call after its own instance crosses the threshold pays for that instance.
+- Extensions come about every 30 days, and they are not an effect of idle cards only: an earlier
+  call extends nothing, so busy cards cross the threshold too.
+- A new or restored entry starts with the network's minimum TTL, not 30 days: 120 960 ledgers (≈7
+  days) on testnet on 2026-12-22. Unused until then, it is archived.
+
+An x402 payment cannot carry this rent, because the facilitator sponsors the fee and refuses it. An
+agent-paid MPP payment can. The owner can also extend both entries with `stellar contract extend`
+before they run out ([Monitoring](#9-monitoring)).
+
+Observed on testnet on 2026-12-22, on a card idle since 2026-11-28: the x402 payment was refused.
+One agent-paid MPP payment
+(tx `03696f9df6ce41de54e75e82c83befcd3aa1511d43b2d0172c59d207f7b77be7`) restored the instance and
+the shared code entry, both archived by then, and was charged 244 457 280 stroops of rent (≈24.45
+XLM). The enforcing simulation then measured 17 229 stroops and the x402 payment settled
+(tx `e2f9d08a690c187365686a9ed4db5ec36920ebf995d38bac288fff5bb45f2188`). The amount varies with the
+size of the entries, the ledgers paid for and the ledger's prices. The extension to 30 days covers
+more ledgers than that restore did, so expect it to cost more; it has not been measured. Budget XLM
+on the account that will pay, and measure the mainnet amounts.
 
 ## 8. Verification
 
@@ -233,28 +258,39 @@ Record every hash in `docs/`.
 | Alerts | the card's "Send test" and delivery log ([alerts.md](alerts.md)) |
 | App errors | Vercel → Project → Logs |
 | Seller | `curl -i https://<seller>/health` |
-| Card TTL | the enforcing preflight's resource fee: above the ceiling means the next x402 payment will be refused |
+| TTL of the shared card code entry | `liveUntilLedgerSeq` against `latestLedger`, from the first command below |
+| TTL of each card's instance | the same, from the second command |
+| Fee of the next payment | `mooring preflight --card C… --merchant G… --amount …` with the agent key: a resource fee above the ceiling means the next x402 payment will be refused |
 
-**Keep cards alive.** When a card is in its last day of TTL, make one call that the facilitator
-ceiling does not apply to, before the TTL runs out: an agent-paid MPP payment, an owner call, or
-`bump()`, which anyone may call:
+**Keep cards alive.** Watch both TTLs, the code entry's as well as each card's instance:
 
 ```sh
-stellar contract invoke --network mainnet --source-account <payer> --id C… --send=yes -- bump
+stellar ledger entry fetch contract-code --network mainnet --wasm-hash <card wasm hash>
+stellar ledger entry fetch contract-data --network mainnet --contract C… --instance
 ```
 
-`--send=yes` is needed because the CLI otherwise only simulates a call that writes no data.
-`bump()` and owner calls made earlier than that do not extend. To extend ahead of time, use the
-network's extend operation (CLI syntax checked, not exercised on a card):
+Extend them ahead of time with the network's extend operation (CLI syntax checked, not exercised on a
+card). The code needs it once for all cards, the instance once per card:
 
 ```sh
 stellar contract extend --network mainnet --source-account <payer> --id C… --ledgers-to-extend 518400
 stellar contract extend --network mainnet --source-account <payer> --wasm-hash <card wasm hash> --ledgers-to-extend 518400
 ```
 
-An archived card needs a restore before it can be used. The factory's instance and code have TTLs
-too; extend them the same way if no card is created for weeks. A keep-alive job, or a different
-extension policy, is a v2 item after the audit.
+In an entry's last day of TTL, a call that the facilitator ceiling does not apply to extends it as
+well: an agent-paid MPP payment, an owner call, or `bump()`, which anyone may call:
+
+```sh
+stellar contract invoke --network mainnet --source-account <payer> --id C… --send=yes -- bump
+```
+
+`--send=yes` is needed because the CLI otherwise only simulates a call that writes no data.
+`bump()` and owner calls made earlier than that do not extend.
+
+An archived entry is restored by the next agent-paid payment or owner call, which pays for it, or by
+`stellar contract restore`. The factory's instance and code have TTLs too; extend them the same way
+if no card is created for weeks. A keep-alive job, or a different extension policy, is a v2 item after
+the audit.
 
 ## 10. Rollback
 
@@ -264,17 +300,22 @@ Contracts cannot be undeployed, and turning the app's flag off does not stop car
 |---|---|
 | Stop one card's payments | owner: `freeze` (app, or `stellar contract invoke … -- freeze`); `mooring stop` on the agent host |
 | Recover funds | owner: `withdraw` or `cancel` (cancel sweeps the balance to the owner) |
-| App flag off | Vercel → Settings → Environment Variables → remove `NEXT_PUBLIC_ALLOW_PUBNET` → Deployments → Redeploy (the build runs on testnet), or Instant Rollback to the previous deployment |
+| App back to the previous version (preferred) | Vercel → Deployments → Instant Rollback, or take the app offline (remove its domain, or pause the project) |
+| App flag off (only if a rollback is not possible) | Vercel → Settings → Environment Variables: remove `NEXT_PUBLIC_ALLOW_PUBNET`, **and** set `MOORING_INDEXER_DISABLED=1` (or remove `DATABASE_URL`) so testnet events are not written to the pubnet database, **and** set `NEXT_PUBLIC_CARD_WASM_HASH` back to the testnet hash in `.env.example`; then Deployments → Redeploy. The build runs on testnet and says so |
 | Indexer off | set `MOORING_INDEXER_DISABLED=1`, redeploy |
 | Seller off | Vercel → remove the domain, or pause the project |
 | DNS | point the `CNAME` back to the previous target, or delete it |
 | Packages | `npm deprecate @mooring-live/x402-client@X.Y.Z "reason"`; `npm dist-tag add @mooring-live/x402-client@<previous> latest`; same for `cli`, `mcp`, `create-mooring-agent` |
 
+The app guards the flag-off path too: a build that fell back to testnet uses the whole testnet set,
+card WASM hash included, and treats the indexer, alerts and denial reports as disabled (`503
+no_database`, no tick). Set the variables anyway: a deployment built before this guard does neither.
+
 ## 11. Go / no-go
 
 - [ ] Audit complete; findings fixed or accepted in writing
 - [ ] Release tagged, CI green, WASM hashes match the audited build
-- [ ] The three code items in section 1 merged
+- [ ] The two code items in section 1 merged
 - [ ] Deployer custody agreed and funded
 - [ ] RPC provider chosen and checked
 - [ ] Mainnet OZ key works; fee ceiling known
@@ -289,7 +330,8 @@ Contracts cannot be undeployed, and turning the app's flag off does not stop car
 ## Appendix: preflight reports
 
 Captured on 2026-12-22 from the real networks. Simulation and reads only. The testnet runs used
-`AGENT_SECRET` in the environment.
+`AGENT_SECRET` in the environment. Newer builds print a refusal's cause and next step on lines of
+their own.
 
 **Testnet, enforcing: an allowed payment of 0.001 USDC.**
 

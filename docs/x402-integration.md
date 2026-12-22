@@ -105,7 +105,7 @@ so a caller can treat `CardPolicyDenied` as a policy decision without checking a
 | Stage | How it is detected | What the client throws | Reached the network? | Retryable |
 |---|---|---|---|---|
 | `precheck` | local mirror of the policy over `info()` + `merchants()`, before signing | `CardPolicyDenied(reason, "precheck")` | two read-only simulations, nothing signed | Not automatically. The card must change (owner action, funding, or the budget period rolling over) before the same payment can succeed. |
-| `simulate` | the client's own **enforcing** simulation runs the card's `__check_auth`; the host diagnostic `["failed account authentication with error", <card>, Error(Contract, #N)]` names the code | `CardPolicyDenied(reason, "simulate", { contractError })` | no — the payload never leaves the process, no fee is paid | Not automatically. This is the card's own verdict. |
+| `simulate` | the client's own **enforcing** simulation runs the card's `__check_auth`; the host diagnostic `["failed account authentication with error", <card>, Error(Contract, #N)]`, read from the simulation's diagnostic events (or from the error text, where an RPC repeats them), names the code | `CardPolicyDenied(reason, "simulate", { contractError })` | no — the payload never leaves the process, no fee is paid | Not automatically. This is the card's own verdict. |
 | `verify` | the facilitator answered the paid request with another 402; the client re-evaluates the card and parses any contract error out of the response | `CardPolicyDenied(reason, "verify", { contractError?, detail })` | yes — the payload reached the facilitator; nothing was submitted on-chain | Not automatically. |
 | `settle` | the settlement response came back `success: false`; the facilitator did not observe success within its window, so the client reconciles the hash against the RPC before deciding, and reports a denial only for a transaction the ledger actually rejected whose diagnostics name the card | `CardPolicyDenied(reason, "settle", { contractError?, detail: "… tx=<hash>" })` | yes — a transaction was submitted and failed | Not automatically. This is the concurrency case (see Known limits); whether a caller re-tries is the caller's decision, made once it knows the reason. |
 
@@ -127,6 +127,13 @@ Reasons (`DenialReason`):
 | `wrong_token` | — | the 402 asks for an asset that is not the card's token (pre-check only) |
 | `insufficient_balance` | — | the card's USDC balance is below the amount (pre-check only) |
 | `unknown` | — | the card refused, but the client could not read *which* rule — it is not a policy verdict, only an unclassified one. It covers a card that could not be read at pre-check, a facilitator `simulation_failed` the re-run pre-check no longer explains (typically a race), and an on-chain failure whose diagnostics do not name the card. |
+
+One refusal by the facilitator has its own code in [`explainDenial`](#explaining-a-refusal). It is a
+`PaymentError` (`rejected`), not a `CardPolicyDenied`:
+
+| Code | Card error | Meaning |
+|---|---|---|
+| `fee_ceiling` | — | the transaction needs more resource fee than the facilitator sponsors (`…_fee_exceeds_maximum`), usually storage rent; retry `later`, after an agent-paid MPP payment or an owner `stellar contract extend` (see [Known limits](#known-limits)) |
 
 ### Allowing a merchant from a denial
 
@@ -583,15 +590,21 @@ not reported.
   addresses, but a Soroban `Address` does not exist for them: building the transfer throws
   `Unsupported address type`. A card pays `G…` and `C…` destinations only — which is also all the
   card's allowlist can hold.
-- **About every 30 days, one call cannot go over x402.** The card extends its TTL only on a call
-  made in its last day (less than 17 280 ledgers left, extended to 518 400, ≈30 days). The transfer
-  that does it carries the rent, and the facilitator refuses it:
-  `payment rejected: invalid_exact_stellar_payload_fee_exceeds_maximum`. Nothing was submitted and
-  the card was not debited; retrying over x402 fails the same way. **Fix:** make one agent-paid MPP
-  payment, or have the owner call the card (or anyone call `bump()`), then retry. The payer of that
-  call pays the rent (≈24.4 XLM on testnet on 2026-12-22), so it needs the XLM. An earlier call does
-  not reset the TTL. The same error with plenty of TTL left has another cause: check the fee with
-  `mooring preflight`. Details: [mainnet-runbook.md](mainnet-runbook.md#the-fee-ceiling-and-card-ttl).
+- **About every 30 days, one call cannot go over x402.** The card's instance and the card code each
+  have a TTL, and the code entry is shared by every card. A call extends an entry only when that entry
+  has less than 17 280 ledgers (≈1 day) left, then to 518 400 (≈30 days), and the transfer that does
+  it carries the rent. The first call from any card after the shared code crosses the threshold pays
+  the most, so this is not limited to idle cards; an earlier call extends nothing. An entry left unused
+  until its TTL runs out is archived, and restoring it costs rent in the same way. The facilitator
+  sponsors x402 fees and refuses this one:
+  `payment rejected: invalid_exact_stellar_payload_fee_exceeds_maximum`, which `explainDenial` reports
+  as `fee_ceiling`. Nothing was submitted and the card was not debited; retrying over x402 fails the
+  same way. **Fix:** make one agent-paid MPP payment, or have the owner extend the card
+  (`stellar contract extend`), then retry. Whoever pays needs the XLM: ≈24.45 XLM of rent on testnet
+  in tx `03696f9df6ce41de54e75e82c83befcd3aa1511d43b2d0172c59d207f7b77be7`, which restored both
+  entries; it varies with entry size, ledgers and ledger prices. Check both TTLs with
+  `stellar ledger entry fetch` ([commands](mainnet-runbook.md#9-monitoring)), and the fee with
+  `mooring preflight --card`. Details: [mainnet-runbook.md](mainnet-runbook.md#the-fee-ceiling-and-card-ttl).
 - **Testnet only.** Not audited, not on mainnet. Testnet resets quarterly; re-run
   `scripts/testnet/deploy.sh` afterwards.
 

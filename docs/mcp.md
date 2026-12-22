@@ -142,6 +142,7 @@ A configuration error stops the server at start: one line on stderr, `mooring-mc
 | `MOORING_APP_URL must be an http(s) URL` | Fix or unset `MOORING_APP_URL`. |
 | `pay` returns `error: "config"` saying the secret is not set | Set `MOORING_AGENT_SECRET` and restart the server. |
 | `pay` refuses with `agent_unfunded` | The agent account pays the network fee for this payment. Fund it with XLM (testnet: `https://friendbot.stellar.org?addr=<G...>`). |
+| `pay` refuses with `fee_ceiling` | The transaction needs more fee than the facilitator sponsors, usually because storage rent came due. Pay an MPP service from the card once (the agent account pays, so it needs the XLM), or have the owner run `stellar contract extend`, then retry. See [Known limits](x402-integration.md#known-limits). |
 | `card_status` says `active` but payments are refused as `expired` | An expired card can still read `state: "active"`; compare `expiresAt` with the current time. |
 
 How refusals are detected is described in [`x402-integration.md`](x402-integration.md#denial-semantics).
