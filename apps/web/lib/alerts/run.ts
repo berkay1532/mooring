@@ -32,6 +32,9 @@ export interface AlertDeps {
   log?: (message: string, extra?: Record<string, unknown>) => void;
 }
 
+/** What sending an already evaluated event needs: no chain access. */
+export type DeliveryDeps = Omit<AlertDeps, "readInfo">;
+
 /** Alerts per card per hour, for the kinds an agent or a busy card can multiply. */
 const HOURLY_CAPS: Partial<Record<AlertEvent["kind"], number>> = { denial: 10, threshold: 20 };
 /** How long one payment batch may keep starting deliveries. */
@@ -58,7 +61,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 /** Claims `(dedupeKey, channel)` and sends; a claimed key is never sent again. */
 async function deliverChannel(
-  deps: AlertDeps,
+  deps: DeliveryDeps,
   settings: AlertSettings,
   event: AlertEvent,
   rendered: RenderedAlert,
@@ -100,7 +103,7 @@ async function deliverChannel(
  * Sends one event on every usable channel. An unverified address, or no API
  * key, leaves the e-mail key unclaimed so a later evaluation can still send it.
  */
-export async function deliverAlert(deps: AlertDeps, settings: AlertSettings, event: AlertEvent, label: string | null): Promise<void> {
+export async function deliverAlert(deps: DeliveryDeps, settings: AlertSettings, event: AlertEvent, label: string | null): Promise<void> {
   const rendered = renderAlert(event, { label, appUrl: deps.appUrl });
   const channels: AlertChannel[] = [];
   if (settings.email && settings.emailVerifiedAt && deps.resendApiKey) channels.push("email");

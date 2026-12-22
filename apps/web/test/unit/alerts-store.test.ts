@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   countAlertsSince,
+  countConfirmationsSince,
   getAlertSettings,
   getAlertSettingsForCards,
   insertDenial,
@@ -135,6 +136,17 @@ describe("alerts/store", () => {
     expect(await countAlertsSince(db, CARD, "test", new Date(Date.now() - 60_000))).toBe(2);
     expect(await countAlertsSince(db, CARD, "denial", new Date(Date.now() - 60_000))).toBe(0);
     expect(await countAlertsSince(db, CARD, "test", new Date(Date.now() + 60_000))).toBe(0);
+  });
+
+  it("countConfirmationsSince counts one address over every card, ignoring case", async () => {
+    const add = (card: string, email: string, at: number, kind = "confirm") =>
+      recordAlert(db, { card, kind, dedupeKey: `${kind}:${card}:${email}:${at}`, channel: "email", status: "sent" });
+    await add(CARD, "a@example.com", 1);
+    await add(OTHER, "A@Example.com", 2);
+    await add(CARD, "aa@example.com", 3);
+    await add(CARD, "a@example.com", 4, "test");
+    expect(await countConfirmationsSince(db, "a@example.com", new Date(Date.now() - 60_000))).toBe(2);
+    expect(await countConfirmationsSince(db, "a@example.com", new Date(Date.now() + 60_000))).toBe(0);
   });
 
   it("updateAlertStatus rewrites one (key, channel) row", async () => {

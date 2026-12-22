@@ -39,6 +39,13 @@ function sessionCookie(req: Request, value: string, maxAge: number): string {
   ].join("; ");
 }
 
+/** A cross-site form cannot send this type without a preflight, so state-changing routes require it. */
+export function isJsonRequest(req: Request): boolean {
+  return req.headers.get("content-type")?.split(";")[0]!.trim().toLowerCase() === "application/json";
+}
+
+const unsupportedType = () => json({ error: "unsupported_media_type" }, 415);
+
 async function bodyString(req: Request, name: string): Promise<string> {
   try {
     const value = ((await req.json()) as Record<string, unknown> | null)?.[name];
@@ -73,6 +80,7 @@ export function createAuthHandlers(deps: AuthHandlerDeps) {
 
     /** POST /api/auth/verify { xdr } — sets the session cookie. */
     verify: guarded(async (req, secret) => {
+      if (!isJsonRequest(req)) return unsupportedType();
       const xdr = await bodyString(req, "xdr");
       if (!xdr) return json({ error: "invalid_body" }, 400);
       const at = now();
@@ -92,7 +100,9 @@ export function createAuthHandlers(deps: AuthHandlerDeps) {
     session: guarded(async (req, secret) => json({ owner: requireOwner(req, secret, now())?.owner ?? null })),
 
     /** POST /api/auth/logout */
-    logout: guarded(async (req) => json({ owner: null }, 200, { "set-cookie": sessionCookie(req, "", 0) })),
+    logout: guarded(async (req) =>
+      isJsonRequest(req) ? json({ owner: null }, 200, { "set-cookie": sessionCookie(req, "", 0) }) : unsupportedType(),
+    ),
   };
 }
 

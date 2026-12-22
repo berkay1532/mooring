@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { Account, Keypair, Memo, Operation, TransactionBuilder, type Transaction, type xdr } from "@stellar/stellar-sdk";
+import { Account, Keypair, Memo, Networks, Operation, TransactionBuilder, type Transaction, type xdr } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 
 import { buildChallenge, verifyChallenge } from "../../lib/auth/challenge";
@@ -66,6 +66,12 @@ describe("auth/challenge", () => {
 
   it("accepts any one valid signature among several", () => {
     expect(verify(signed(signed(build().xdr, other)))).toEqual({ owner: owner.publicKey() });
+  });
+
+  it("rejects a challenge signed for another network", () => {
+    const tx = TransactionBuilder.fromXDR(build().xdr, Networks.PUBLIC) as Transaction;
+    tx.sign(owner);
+    expect(verify(tx.toXDR())).toEqual({ error: "bad_signature" });
   });
 
   it("rejects a transaction source that differs from the operation source", () => {

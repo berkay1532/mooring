@@ -220,3 +220,13 @@ export async function countAlertsSince(sql: SqlClient, card: string, kind: strin
   );
   return Number(rows[0]?.n ?? 0);
 }
+
+/** Confirmation mails to one address since `since`, over every card. The key is `confirm:<card>:<email>:<ms>`. */
+export async function countConfirmationsSince(sql: SqlClient, email: string, since: Date): Promise<number> {
+  const rows = await sql.query<{ n: string }>(
+    `select count(*)::text as n from alert_log
+     where kind = 'confirm' and lower(split_part(dedupe_key, ':', 3)) = lower($1) and created_at >= $2`,
+    [email, since.toISOString()],
+  );
+  return Number(rows[0]?.n ?? 0);
+}

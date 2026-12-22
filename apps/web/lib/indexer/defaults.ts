@@ -21,14 +21,12 @@ import { jsonRpc } from "./rpc";
 
 let memo: IndexerHandlers | null = null;
 
-const lookupAll = async (host: string) => (await dnsLookup(host, { all: true })).map((a) => a.address);
+export const lookupAll = async (host: string) => (await dnsLookup(host, { all: true })).map((a) => a.address);
 const logWarn = (m: string, x?: unknown) => console.warn(m, x ?? "");
 
 /** Alert delivery wiring. Webhook URLs are owner-supplied, so they go through the SSRF guard on every send. */
-function alertDeps(): AlertDeps {
+export function alertSendDeps(): Pick<AlertDeps, "fetch" | "webhookFetch" | "resendApiKey" | "from" | "appUrl"> {
   return {
-    sql: getSql(),
-    readInfo,
     fetch,
     webhookFetch: createGuardedFetch({
       allowLocal: process.env.MOORING_RESOLVER_ALLOW_LOCAL === "1",
@@ -40,8 +38,11 @@ function alertDeps(): AlertDeps {
     resendApiKey: process.env.RESEND_API_KEY || undefined,
     from: process.env.ALERT_FROM_EMAIL || "Mooring <alerts@mooring.live>",
     appUrl: process.env.NEXT_PUBLIC_APP_URL || "https://app.mooring.live",
-    log: logWarn,
   };
+}
+
+function alertDeps(): AlertDeps {
+  return { sql: getSql(), readInfo, ...alertSendDeps(), log: logWarn };
 }
 
 const readLabel = async (card: string) => (await readInfo(card)).label || null;

@@ -85,6 +85,23 @@ describe("auth/handlers", () => {
     expect(res.headers.get("set-cookie")).toMatch(/^mooring_owner=;.*Max-Age=0/);
   });
 
+  it("requires a JSON content type on verify and logout", async () => {
+    const h = make();
+    const xdr = sign(await challenge(h, owner.publicKey()));
+    for (const type of ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data"]) {
+      for (const res of [
+        await h.verify(post("/api/auth/verify", { xdr }, undefined, { "content-type": type })),
+        await h.logout(post("/api/auth/logout", undefined, undefined, { "content-type": type })),
+      ]) {
+        expect(res.status).toBe(415);
+        expect(await res.json()).toEqual({ error: "unsupported_media_type" });
+        expect(res.headers.get("set-cookie")).toBeNull();
+      }
+    }
+    const withCharset = post("/api/auth/verify", { xdr }, undefined, { "content-type": "application/json; charset=utf-8" });
+    expect((await h.verify(withCharset)).status).toBe(200);
+  });
+
   it("rejects bad input", async () => {
     const h = make();
     for (const body of ["{", "null", { owner: "nope" }, {}]) {
@@ -127,6 +144,27 @@ describe("auth/handlers", () => {
     for (let i = 0; i < 30; i++) expect((await hit("1.1.1.1")).status).toBe(200);
     expect((await hit("1.1.1.1")).status).toBe(429);
     expect((await hit("2.2.2.2")).status).toBe(200);
+  });
+});
+
+describe("auth/defaults", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it.each([
+    ["mock", 200],
+    ["freighter", 401],
+    [undefined, 401],
+  ])("with NEXT_PUBLIC_WALLET=%s an unsigned mock challenge answers %i", async (wallet, status) => {
+    vi.stubEnv("NEXT_PUBLIC_WALLET", wallet);
+    vi.stubEnv("MOORING_AUTH_SECRET", SECRET);
+    vi.resetModules();
+    const h = (await import("../../lib/auth/defaults")).authHandlers();
+    const res = await h.challenge(post("/api/auth/challenge", { owner: MOCK_ADDRESS }));
+    const { xdr } = (await res.json()) as { xdr: string };
+    expect((await h.verify(post("/api/auth/verify", { xdr }))).status).toBe(status);
   });
 });
 
