@@ -4,11 +4,13 @@ export {
   CARD_ERRORS,
   CardPolicyDenied,
   DEFAULT_APP_URL,
+  GUARD_REASONS,
   GuardDenied,
   PaymentError,
   allowMerchantUrl,
   cardDenialFromEvents,
   classifyContractError,
+  isGuardReason,
 } from "./denial.js";
 export type { DeniedMerchant, DenialReason, DenialStage, GuardReason } from "./denial.js";
 export { explainDenial } from "./explain.js";
@@ -24,7 +26,7 @@ export type { CardSchemeOptions, StellarNetwork } from "./scheme.js";
 export { createMooringClient, createMooringFetch, getSettlement } from "./client.js";
 export type { MooringClientOptions, Settlement } from "./client.js";
 export { pay } from "./pay.js";
-export type { PayOptions, PayResult } from "./pay.js";
+export type { PayOptions, PayResult, ReportOptions } from "./pay.js";
 export { contractInstanceKey, deriveCardAddress, saltBytes } from "./derive.js";
 export { discoverCards, nextCardIndex } from "./discover.js";
 export type { DiscoverCardsOptions, LedgerEntriesRpc } from "./discover.js";

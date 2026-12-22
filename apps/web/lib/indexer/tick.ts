@@ -5,7 +5,7 @@ import { fromRpcEvent } from "./normalize/rpc";
 import type { EventFilter, EventsRpc } from "./rpc";
 import { RpcError } from "./rpc";
 import { applyEvents, getState, knownCards, markTick, setCursor, tryLock, unlock, type ReadLabel } from "./store";
-import type { IndexedEvent } from "./types";
+import type { IndexedEvent, NewPayment } from "./types";
 
 export interface TickDeps {
   sql: SqlClient;
@@ -15,6 +15,13 @@ export interface TickDeps {
   now?: () => number;
   /** Fills `cards.label` for a newly created card (the label is a constructor argument, not an event). */
   readLabel?: ReadLabel;
+  /**
+   * Gets the payments the tick inserted (alerts), once, after the lock is
+   * released. Awaited; a throw is logged and never fails the tick.
+   */
+  onPayments?: (payments: NewPayment[]) => Promise<void>;
+  /** Called for each card whose agent signer an applied event changed. */
+  onSignerChanged?: (card: string) => void;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -94,6 +101,7 @@ export async function tick(deps: TickDeps, opts: TickOptions = {}): Promise<Tick
     return { skipped: "locked", pages: 0, events: 0, written: 0, lastLedger: null, caughtUp: false, durationMs: now() - started };
   }
   const result: TickResult = { pages: 0, events: 0, written: 0, lastLedger: null, caughtUp: false, durationMs: 0 };
+  const payments: NewPayment[] = [];
   try {
     const state = await getState(deps.sql);
     const bounds = await deps.rpc.getLedgerBounds();
@@ -130,15 +138,27 @@ export async function tick(deps: TickDeps, opts: TickOptions = {}): Promise<Tick
       const events = page.events.map(fromRpcEvent).filter((e): e is IndexedEvent => e !== null);
       events.sort((a, b) => a.ledger - b.ledger || a.eventId.localeCompare(b.eventId));
       result.events += events.length;
-      result.written += await applyEvents(deps.sql, events, known, deps.factory, { readLabel: deps.readLabel });
+      const applied = await applyEvents(deps.sql, events, known, deps.factory, { readLabel: deps.readLabel });
+      result.written += applied.written;
+      for (const card of applied.signerChanged) deps.onSignerChanged?.(card);
       result.lastLedger = end - 1;
       await setCursor(deps.sql, { cursor: page.cursor ?? null, lastLedger: end - 1 });
+      for (const p of applied.payments) payments.push(p);
       pos = end;
     }
     result.caughtUp = pos > bounds.latest;
     await markTick(deps.sql);
   } finally {
     await unlock(deps.sql);
+    // Outside the lock, so slow delivery never holds up another tick. In `finally`:
+    // pages committed before a failure are not returned as new again.
+    if (deps.onPayments && payments.length > 0) {
+      try {
+        await deps.onPayments(payments);
+      } catch (e) {
+        log("indexer: onPayments failed", { error: e instanceof Error ? e.message : String(e) });
+      }
+    }
     result.durationMs = now() - started;
   }
   return result;

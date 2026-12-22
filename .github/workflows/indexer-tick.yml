@@ -1,0 +1,26 @@
+# Runs one indexer tick every 5 minutes, so payment alerts do not wait for a page view or for the
+# daily Vercel cron (docs/alerts.md, docs/indexer.md). GitHub may delay scheduled runs by minutes;
+# schedules run only from the default branch.
+#
+# Needs the repository secret CRON_SECRET (the same value the app has). The repository variable
+# MOORING_APP_URL is optional and points the call at another deployment.
+name: indexer-tick
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: indexer-tick
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: call the tick route
+        run: >
+          curl --fail --silent --show-error --max-time 150
+          -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"
+          "${{ vars.MOORING_APP_URL || 'https://app.mooring.live' }}/api/indexer/tick"

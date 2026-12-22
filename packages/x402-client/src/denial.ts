@@ -193,7 +193,15 @@ export class PaymentError extends Error {
   }
 }
 
-export type GuardReason = "stopped" | "daily_cap" | "total_cap" | "max_per_tx";
+/** Every reason the local guard can refuse a payment for. */
+export const GUARD_REASONS = ["stopped", "daily_cap", "total_cap", "max_per_tx"] as const;
+
+export type GuardReason = (typeof GUARD_REASONS)[number];
+
+/** True when a refusal reason is the local guard's, not the card's. */
+export function isGuardReason(x: string): x is GuardReason {
+  return (GUARD_REASONS as readonly string[]).includes(x);
+}
 
 /**
  * A local guard (agent-side cap or stop switch) refused a payment before the

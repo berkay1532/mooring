@@ -4,7 +4,7 @@
  * Amounts travel as decimal strings; the API never sees a bigint or a float.
  */
 import type { SqlClient } from "./db";
-import type { CardEventKind, IndexedEvent, Payload } from "./types";
+import type { CardEventKind, IndexedEvent, NewPayment, Payload } from "./types";
 
 export interface CardRow {
   card: string;
@@ -20,13 +20,17 @@ export interface CardRow {
 
 export interface ActivityRow {
   id: string;
-  kind: CardEventKind | "payment" | "funded";
-  ledger: number;
+  /** `denied` rows appear only with `includeDenials`. */
+  kind: CardEventKind | "payment" | "funded" | "denied";
+  /** Null for `denied` rows, which never reached the chain. */
+  ledger: number | null;
   txHash: string | null;
   ts: string;
   amount: string | null;
   counterparty: string | null;
   payload: Payload;
+  /** Set on `denied` rows only; the API adds names to on-chain rows itself. */
+  merchantName?: string | null;
 }
 
 export interface MerchantRow {
@@ -101,12 +105,6 @@ export async function markBackfilled(sql: SqlClient, card: string): Promise<void
   await sql.query("update cards set backfilled_at = now() where card = $1", [card]);
 }
 
-/**
- * Applies normalised events in order. `created` inserts the card (only for the
- * configured factory); card kinds and transfers are stored only for known cards —
- * `known` is updated in place as cards appear, so a card created and funded in the
- * same page is handled. Returns how many rows were actually inserted (re-applied events count as zero).
- */
 /** Reads a card's on-chain label (its constructor argument, which no event carries). */
 export type ReadLabel = (card: string) => Promise<string | null>;
 
@@ -129,14 +127,24 @@ export async function fillLabel(sql: SqlClient, card: string, readLabel: ReadLab
   return rows.length > 0;
 }
 
+/**
+ * Applies normalised events in order. `created` inserts the card (only for the
+ * configured factory); card kinds and transfers are stored only for known cards —
+ * `known` is updated in place as cards appear, so a card created and funded in the
+ * same page is handled. `written` counts the rows actually inserted and `payments`
+ * lists the inserted payment rows; re-applied events appear in neither. `signerChanged`
+ * lists the cards with a `signer_changed` event, re-applied or not.
+ */
 export async function applyEvents(
   sql: SqlClient,
   events: IndexedEvent[],
   known: Set<string>,
   factory: string,
   opts: { readLabel?: ReadLabel } = {},
-): Promise<number> {
+): Promise<{ written: number; payments: NewPayment[]; signerChanged: string[] }> {
   let written = 0;
+  const signerChanged = new Set<string>();
+  const payments: NewPayment[] = [];
   for (const e of events) {
     if (e.kind === "created") {
       if (e.contract !== factory) continue;
@@ -166,21 +174,35 @@ export async function applyEvents(
       if (known.has(from)) legs.push(["out", from, to]);
       if (known.has(to)) legs.push(["in", to, from]);
       for (const [direction, card, counterparty] of legs) {
+        const eventId = legs.length === 1 ? e.eventId : `${e.eventId}:${direction}`;
+        const amount = String(e.payload.amount);
         const ins = await sql.query(
           `insert into payments (event_id, card, direction, counterparty, amount, ledger, tx_hash, ts)
            values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (event_id) do nothing returning event_id`,
           [
-            legs.length === 1 ? e.eventId : `${e.eventId}:${direction}`,
+            eventId,
             card,
             direction,
             counterparty,
-            String(e.payload.amount),
+            amount,
             e.ledger,
             e.txHash,
             e.ts,
           ],
         );
         written += ins.length;
+        if (ins.length > 0) {
+          payments.push({
+            eventId,
+            card,
+            direction,
+            counterparty,
+            amount: BigInt(amount),
+            ledger: e.ledger,
+            txHash: e.txHash,
+            ts: new Date(e.ts),
+          });
+        }
       }
       continue;
     }
@@ -193,9 +215,10 @@ export async function applyEvents(
     if (e.kind === "label_changed") {
       await sql.query("update cards set label = $2 where card = $1", [e.contract, String(e.payload.label)]);
     }
+    if (e.kind === "signer_changed") signerChanged.add(e.contract);
     written += ins.length;
   }
-  return written;
+  return { written, payments, signerChanged: [...signerChanged] };
 }
 
 /** Fills in tx hashes for stellar.expert rows once Horizon resolved them. */
@@ -219,28 +242,10 @@ export function decodeCursor(cursor: string | null | undefined): { ledger: numbe
   return { ledger, id: cursor.slice(i + 1) };
 }
 
-/**
- * Newest first, keyset-paged on `(ledger, id)`. A `withdrawn` event and its own
- * `out` transfer are both stored; the feed hides that transfer by matching tx hash.
- */
-export async function listActivity(
-  sql: SqlClient,
-  card: string,
-  opts: { limit?: number; cursor?: string | null } = {},
-): Promise<{ items: ActivityRow[]; nextCursor: string | null }> {
-  const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
-  const c = decodeCursor(opts.cursor);
-  const rows = await sql.query<{
-    id: string;
-    kind: string;
-    ledger: number;
-    tx_hash: string | null;
-    ts: string;
-    amount: string | null;
-    counterparty: string | null;
-    payload: Payload | string;
-  }>(
-    `select * from (
+const MIXED_CURSOR = /^ts:(\d{4}-\d{2}-\d{2}T[\d:.]+Z):(.+)$/;
+
+/** The on-chain feed of card `$1`: its events plus its payments. */
+const ONCHAIN_ROWS = `
        select event_id as id, kind, ledger, tx_hash, ts, null::text as amount, null::text as counterparty, payload
          from card_events where card = $1
        union all
@@ -248,28 +253,113 @@ export async function listActivity(
               p.ledger, p.tx_hash, p.ts, p.amount::text, p.counterparty, '{}'::jsonb as payload
          from payments p where p.card = $1
            and not (p.direction = 'out' and p.tx_hash is not null and exists (
-             select 1 from card_events w where w.card = $1 and w.kind = 'withdrawn' and w.tx_hash = p.tx_hash))
+             select 1 from card_events w where w.card = $1 and w.kind = 'withdrawn' and w.tx_hash = p.tx_hash))`;
+
+interface FeedRow {
+  id: string;
+  kind: string;
+  ledger: number | null;
+  tx_hash: string | null;
+  ts: string;
+  amount: string | null;
+  counterparty: string | null;
+  payload: Payload | string;
+  merchant_name?: string | null;
+}
+
+function toActivity(r: FeedRow): ActivityRow {
+  return {
+    id: r.id,
+    kind: r.kind as ActivityRow["kind"],
+    ledger: r.ledger,
+    txHash: r.tx_hash,
+    ts: new Date(r.ts).toISOString(),
+    amount: r.amount,
+    counterparty: r.counterparty,
+    payload: typeof r.payload === "string" ? (JSON.parse(r.payload) as Payload) : r.payload,
+    ...(r.kind === "denied" ? { merchantName: r.merchant_name ?? null } : {}),
+  };
+}
+
+/**
+ * Newest first. A `withdrawn` event and its own `out` transfer are both stored;
+ * the feed hides that transfer by matching tx hash.
+ *
+ * By default the feed is on-chain only and keyset-paged on `(ledger, id)`. With
+ * `includeDenials` (owner-only: the caller must have checked the session) denial
+ * reports are mixed in, and the order and cursor are `(ts, id)`; a `ledger:id`
+ * cursor from the on-chain feed is still accepted there.
+ */
+export async function listActivity(
+  sql: SqlClient,
+  card: string,
+  opts: { limit?: number; cursor?: string | null; includeDenials?: boolean } = {},
+): Promise<{ items: ActivityRow[]; nextCursor: string | null }> {
+  const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
+  const rows = opts.includeDenials
+    ? await mixedRows(sql, card, opts.cursor, limit + 1)
+    : await onchainRows(sql, card, opts.cursor, limit + 1);
+  const items = rows.slice(0, limit).map(toActivity);
+  const last = items[items.length - 1];
+  let nextCursor: string | null = null;
+  if (rows.length > limit && last) {
+    nextCursor = opts.includeDenials ? `ts:${last.ts}:${last.id}` : encodeCursor(last.ledger as number, last.id);
+  }
+  return { items, nextCursor };
+}
+
+async function onchainRows(sql: SqlClient, card: string, cursor: string | null | undefined, count: number): Promise<FeedRow[]> {
+  const c = decodeCursor(cursor);
+  return sql.query<FeedRow>(
+    `select * from (${ONCHAIN_ROWS}
      ) a
      where ($2::int is null or (a.ledger, a.id) < ($2::int, $3::text))
      order by a.ledger desc, a.id desc
      limit $4`,
-    [card, c?.ledger ?? null, c?.id ?? "", limit + 1],
+    [card, c?.ledger ?? null, c?.id ?? "", count],
   );
-  const page = rows.slice(0, limit);
-  const last = page[page.length - 1];
-  return {
-    items: page.map((r) => ({
-      id: r.id,
-      kind: r.kind as ActivityRow["kind"],
-      ledger: r.ledger,
-      txHash: r.tx_hash,
-      ts: new Date(r.ts).toISOString(),
-      amount: r.amount,
-      counterparty: r.counterparty,
-      payload: typeof r.payload === "string" ? (JSON.parse(r.payload) as Payload) : r.payload,
-    })),
-    nextCursor: rows.length > limit && last ? encodeCursor(last.ledger, last.id) : null,
-  };
+}
+
+/** The `(ts, id)` position of a mixed or on-chain cursor; null starts at the top. */
+async function mixedPosition(sql: SqlClient, card: string, cursor: string | null | undefined): Promise<{ ts: string; id: string } | null> {
+  const mixed = cursor ? MIXED_CURSOR.exec(cursor) : null;
+  if (mixed) {
+    // Normalised: `Date.parse` rolls over dates such as 30 February, which Postgres rejects,
+    // as it does year 0000 and the five-digit year a rollover of 9999 gives.
+    const at = new Date(mixed[1]);
+    const year = at.getUTCFullYear();
+    return year >= 1 && year <= 9999 ? { ts: at.toISOString(), id: mixed[2] } : null;
+  }
+  const c = decodeCursor(cursor);
+  if (!c) return null;
+  const rows = await sql.query<{ ts: string }>(
+    `select ts from (${ONCHAIN_ROWS}
+     ) a where a.id = $2`,
+    [card, c.id],
+  );
+  return rows[0] ? { ts: new Date(rows[0].ts).toISOString(), id: c.id } : null;
+}
+
+/** Cursors carry milliseconds, so the mixed feed orders and compares at that precision. */
+async function mixedRows(sql: SqlClient, card: string, cursor: string | null | undefined, count: number): Promise<FeedRow[]> {
+  const at = await mixedPosition(sql, card, cursor);
+  return sql.query<FeedRow>(
+    `select * from (
+       select o.id, o.kind, o.ledger, o.tx_hash, date_trunc('milliseconds', o.ts) as ts, o.amount, o.counterparty,
+              o.payload, null::text as merchant_name
+         from (${ONCHAIN_ROWS}
+         ) o
+       union all
+       select 'denial:' || d.id, 'denied', null::int, null::text, date_trunc('milliseconds', d.ts), d.amount::text, d.pay_to,
+              jsonb_build_object('reason', d.reason, 'url', d.url, 'agent', d.agent), m.name
+         from denials d left join merchant_labels m on m.card = d.card and m.pay_to = d.pay_to
+         where d.card = $1
+     ) a
+     where ($2::timestamptz is null or (a.ts, a.id) < ($2::timestamptz, $3::text))
+     order by a.ts desc, a.id desc
+     limit $4`,
+    [card, at?.ts ?? null, at?.id ?? "", count],
+  );
 }
 
 /** Folds `merchant_added` / `merchant_removed` in ledger order and joins the labels. */

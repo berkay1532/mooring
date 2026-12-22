@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { insertDenial } from "../../lib/alerts/store";
+import { issueSession, requireOwner, SESSION_COOKIE } from "../../lib/auth/session";
 import { createIndexerHandlers, type IndexerHandlerDeps } from "../../lib/indexer/handlers";
 import { fromRpcEvent, type RpcEventLike } from "../../lib/indexer/normalize/rpc";
 import type { EventsRpc } from "../../lib/indexer/rpc";
@@ -104,6 +106,36 @@ describe("indexer/handlers", () => {
     expect((await h.activity(get("/api/cards/xyz/activity"), ctx({ card: "xyz" }))).status).toBe(400);
   });
 
+  it("GET activity shows denied rows only to the session of the card's owner", async () => {
+    const secret = "test-only-session-secret-32-bytes!!";
+    const now = Math.floor(Date.now() / 1000);
+    const h = createIndexerHandlers({ ...deps, sessionOwner: (req) => requireOwner(req, secret, now)?.owner ?? null });
+    // A payee that is not on the allowlist: its name comes from the denial row itself.
+    const payTo = "GAW3KSJBGKNWH4LMUQRXBCSAUL4YUAF4LEHMONMDXFBMA3I524NXLOIG";
+    await db.query("insert into merchant_labels (card, pay_to, name, url, verified_at) values ($1,$2,'other.example','https://other.example/x', now())", [CBI3, payTo]);
+    await insertDenial(db, { id: "d1", card: CBI3, ts: new Date(), payTo, url: null, amount: 10000n, reason: "merchant_not_allowed", agent: "GAGENT" });
+    const read = async (owner: string | null) => {
+      const headers: Record<string, string> = owner ? { cookie: `${SESSION_COOKIE}=${issueSession(owner, secret, now)}` } : {};
+      const res = await h.activity(get(`/api/cards/${CBI3}/activity`, headers), ctx({ card: CBI3 }));
+      expect(res.headers.get("vary")).toBe("Cookie");
+      return { cache: res.headers.get("cache-control"), items: (await res.json()).items as Array<{ id: string; kind: string; merchantName: string | null }> };
+    };
+    for (const who of [null, RAIL]) {
+      const anon = await read(who);
+      expect(anon.items.some((i) => i.kind === "denied")).toBe(false);
+      expect(anon.cache).toBe("private, max-age=5");
+    }
+    const mine = await read(OWNER);
+    expect(mine.items.filter((i) => i.kind === "denied")).toEqual([expect.objectContaining({ id: "denial:d1", merchantName: "other.example" })]);
+    expect(mine.cache).toBe("no-store");
+    // Dates Postgres would reject never reach it: rolled over, or treated as no cursor.
+    const cookie = `${SESSION_COOKIE}=${issueSession(OWNER, secret, now)}`;
+    for (const ts of ["2026-02-30T00:00:00.000Z", "0000-01-01T00:00:00.000Z", "9999-12-31T24:00:00.000Z"]) {
+      const cursor = encodeURIComponent(`ts:${ts}:x`);
+      expect((await h.activity(get(`/api/cards/${CBI3}/activity?cursor=${cursor}`, { cookie }), ctx({ card: CBI3 }))).status).toBe(200);
+    }
+  });
+
   it("GET merchants folds the allowlist and joins labels", async () => {
     const h = createIndexerHandlers(deps);
     const body = await (await h.merchants(get(`/api/cards/${CBI3}/merchants`), ctx({ card: CBI3 }))).json();
@@ -163,5 +195,46 @@ describe("indexer/handlers", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("x-mooring-index-stale")).toBe("1");
     expect((await res.json()).stale).toBe(true);
+  });
+
+  it("reads only schedule onPayments through defer; the cron tick awaits it", async () => {
+    const all = rpcEvents as RpcEventLike[];
+    const latest = Math.max(...all.map((e) => e.ledger));
+    const rpc: EventsRpc = {
+      getLedgerBounds: async () => ({ latest, oldest: latest - 40_000 }),
+      getEvents: async (req) => ({
+        events: all.filter((e) => e.ledger >= (req.startLedger ?? 0) && e.ledger < (req.endLedger ?? Infinity)),
+        cursor: "x",
+        latestLedger: latest,
+        oldestLedger: latest - 40_000,
+      }),
+    };
+    for (const route of ["read", "cron"] as const) {
+      const own = await testDb();
+      try {
+        const deferred: Array<() => Promise<void>> = [];
+        let calls = 0;
+        const h = createIndexerHandlers({
+          ...deps,
+          sql: () => own,
+          tick: { rpc, factory: FACTORY, usdc: USDC, onPayments: async () => void calls++ },
+          defer: (fn) => void deferred.push(fn),
+          readTick: { chunkLedgers: 50_000 },
+          cronTick: { chunkLedgers: 50_000 },
+        });
+        if (route === "read") {
+          expect((await h.cards(get(`/api/cards?owner=${OWNER}`))).status).toBe(200);
+          expect(calls).toBe(0);
+          expect(deferred).toHaveLength(1);
+          await deferred[0]();
+        } else {
+          expect((await h.tick(get("/api/indexer/tick", { authorization: "Bearer s3cret" }))).status).toBe(200);
+          expect(deferred).toHaveLength(0);
+        }
+        expect(calls).toBe(1);
+      } finally {
+        await own.close();
+      }
+    }
   });
 });

@@ -6,6 +6,7 @@ import type { RpcEventLike } from "../../lib/indexer/normalize/rpc";
 import { RpcError, type EventsRpc, type GetEventsRequest } from "../../lib/indexer/rpc";
 import { getState, listActivity, listCards, tryLock, unlock } from "../../lib/indexer/store";
 import { buildFilters, cardFilters, tick } from "../../lib/indexer/tick";
+import type { NewPayment } from "../../lib/indexer/types";
 import rpcEvents from "../fixtures/indexer/rpc-events.json";
 import { testDb } from "../helpers/pglite";
 
@@ -111,6 +112,54 @@ describe("indexer/tick", () => {
     const r2 = await tick({ sql: db, rpc: full.rpc, factory: FACTORY, usdc: USDC }, { chunkLedgers: 8, limit: 3, maxPages: 20 });
     expect(r2.caughtUp).toBe(true);
     expect(full.calls.some((c) => (c.endLedger ?? 0) - (c.startLedger ?? 0) === 1)).toBe(true);
+  });
+
+  it("calls onPayments once, after the lock is released, with every page's payments, and survives a throw", async () => {
+    const own = await testDb();
+    try {
+      const { rpc } = fakeRpc({ oldest: 5_880_000, latest: 5_920_000 });
+      const batches: NewPayment[][] = [];
+      const locks: unknown[] = [];
+      const logged: string[] = [];
+      const r = await tick(
+        {
+          sql: own,
+          rpc,
+          factory: FACTORY,
+          usdc: USDC,
+          log: (m) => void logged.push(m),
+          onPayments: async (payments) => {
+            locks.push((await getState(own)).tick_lock);
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            batches.push(payments);
+            throw new Error("mail down");
+          },
+        },
+        { chunkLedgers: 1_000, maxPages: 50 },
+      );
+      expect(r).toMatchObject({ caughtUp: true, written: 15 });
+      expect(batches).toHaveLength(1);
+      expect(locks).toEqual([null]);
+      const stored = await own.query<{ n: number }>("select count(*)::int as n from payments");
+      expect(batches[0]).toHaveLength(stored[0].n);
+      expect(logged).toContain("indexer: onPayments failed");
+    } finally {
+      await own.close();
+    }
+  });
+
+  it("still hands over the committed pages' payments when a later page fails", async () => {
+    const own = await testDb();
+    try {
+      const last = Math.max(...ALL.map((e) => e.ledger));
+      const { rpc } = fakeRpc({ oldest: 5_880_000, latest: last + 5_000, failWith: (req) => ((req.startLedger ?? 0) > last ? new Error("boom") : null) });
+      const seen: NewPayment[] = [];
+      const deps = { sql: own, rpc, factory: FACTORY, usdc: USDC, onPayments: async (p: NewPayment[]) => void seen.push(...p) };
+      await expect(tick(deps, { chunkLedgers: 1_000, maxPages: 100 })).rejects.toThrow("boom");
+      expect(seen.length).toBeGreaterThan(0);
+    } finally {
+      await own.close();
+    }
   });
 
   it("is skipped while another tick holds a fresh lock, and always releases its own", async () => {

@@ -193,6 +193,31 @@ try {
 The main entry is browser-safe. The `@mooring-live/x402-client/node` subpath (`fileGuard`, the
 ledger, config loading) uses the filesystem and is **Node-only**.
 
+### Denial reports
+
+`pay()` sends nothing to Mooring unless you pass `report`. With it, the signed receipt of each
+denied payment is POSTed to `<app>/api/cards/<card>/denials` with a 3 s timeout. The request is not
+awaited and never changes the outcome of `pay()`.
+
+```ts
+await pay(url, undefined, { card, agent, network: "stellar:testnet", report: {} });
+// report: { url?, fetch?, onError? } — url defaults to appUrl, else https://app.mooring.live
+```
+
+#### What a denial report contains
+
+When a payment is denied (by the card's policy or by a local guard cap or stop switch), its signed
+receipt is sent to the Mooring app so the card owner can be alerted. The report is that receipt:
+
+- the card and the agent's address (public key), with the agent key's signature over the receipt
+- the merchant (`payTo`), the asset, the amount in USDC base units, the network and the protocol
+- the seller URL without its query string or fragment, when the request had an http(s) URL
+- the reason and the timestamp, with the receipt's id, version and `denied` status
+
+It never contains the request body or headers, or any secret key. Settled and failed payments are
+not reported. Leave `report` out, or pass `false`, to send nothing. The CLI, the agent kit and the MCP server
+turn it on unless `MOORING_REPORT_DENIALS=0`.
+
 ## Options
 
 | Option | Type | Default | Meaning |
@@ -222,7 +247,7 @@ ledger, config loading) uses the filesystem and is **Node-only**.
 | `readCardInfo(rpcUrl, passphrase, card)`, `readMerchants(…)` | read-only card views (`info()`, `merchants()`); `CardInfo.label` is the owner-chosen display name |
 | `pay(url, init, opts)`, `PayOptions`, `PayResult` | one call for x402 and MPP charge sellers; adds `guard`, `usdc`, `onReceipt` to the client options |
 | `detectProtocol`, `selectChargeChallenge`, `chargeMethod` | read a `402` and pick the protocol / MPP charge challenge it offers |
-| `GuardDenied`, `MemoryGuard`, `parseGuardConfig`, `guardCapsFromEnv`, `formatUsdc` | the local guard: refusal error, in-memory implementation, config parsing, env caps, base units to decimal USDC |
+| `GuardDenied`, `GUARD_REASONS`, `isGuardReason`, `MemoryGuard`, `parseGuardConfig`, `guardCapsFromEnv`, `formatUsdc` | the local guard: refusal error, its reasons, in-memory implementation, config parsing, env caps, base units to decimal USDC |
 | `signReceipt`, `verifyReceipt`, `canonicalReceipt`, `receiptId` | agent-signed payment receipts |
 | `@mooring-live/x402-client/node`: `fileGuard`, `defaultStateDir`, `loadGuardConfig`, `appendReceipt`, `readReceipts`, `exportReceipts` | Node-only: file-backed guard and stop file, state directory, `mooring.guard.json` loading, the JSONL receipt ledger |
 | `CardExactStellarScheme` | the x402 `exact` scheme client whose payer is the card |

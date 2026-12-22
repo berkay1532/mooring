@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-export type PillTone = "active" | "frozen" | "expired" | "cancelled";
+export type PillTone = "active" | "frozen" | "expired" | "cancelled" | "refused";
 
 export interface PillProps {
   tone: PillTone;
@@ -13,6 +13,7 @@ const TONE_CLASS: Record<PillTone, string> = {
   frozen: "bg-text-lo/15 text-text-lo",
   expired: "bg-danger/15 text-danger-text",
   cancelled: "bg-danger/10 text-danger-text/70",
+  refused: "bg-danger/15 text-danger-text",
 };
 
 /** A small status pill (mockup's `.pill.act`/`.frz`/`.exp`) for list rows and headers. */

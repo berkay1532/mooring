@@ -3,7 +3,10 @@
 The owner-facing application for Mooring cards: connect a Stellar wallet, create and fund
 cards, watch each card's budget live, and run every owner operation on-chain. It lives in
 `apps/web` (`@mooring/web`) and talks to the card contract and the factory directly over
-Soroban RPC — there is no Mooring backend and no server-side key material.
+Soroban RPC — the app holds no owner or agent keys. Its optional server side (the
+[indexer](#indexer-activity-feed-discovery-merchant-names) and [alerts](#alerts)) never
+writes to the chain: it reads it, sends notifications, and stores what they need — indexed history,
+agents' denial reports, and the e-mail addresses, webhook URLs and webhook secrets of alert settings.
 
 Two keys, two roles:
 
@@ -109,6 +112,18 @@ These are `NEXT_PUBLIC_*` variables, inlined at build time. `lib/config.ts` spel
 `process.env.NEXT_PUBLIC_…` read out in full on purpose: a dynamic lookup is not inlined by
 Next.js and the production bundle would throw on load while `next dev` kept working.
 
+Server-side features are optional and switched on by further variables; without them the app still
+runs.
+
+| Variable | Meaning |
+|---|---|
+| `DATABASE_URL` | Turns the indexer on ([indexer.md](indexer.md)). |
+| `CRON_SECRET` | Protects `GET /api/indexer/tick`. |
+| `MOORING_AUTH_SECRET` | At least 32 random bytes; enables owner sign-in and alert settings. |
+| `RESEND_API_KEY` | Enables alert e-mails. |
+| `ALERT_FROM_EMAIL` | Sender of alert e-mails; defaults to `Mooring <alerts@mooring.live>`. |
+| `NEXT_PUBLIC_APP_URL` | Origin used in alert links; defaults to `https://app.mooring.live`. |
+
 ## Run locally
 
 ```sh
@@ -157,10 +172,11 @@ npx vercel link                        # from the repo root; project name e.g. m
                                        # set Root Directory = apps/web when asked
                                        # (or later: Project Settings -> Build & Deployment)
 
-# the seven NEXT_PUBLIC_* values from apps/web/.env.example, for production and preview:
+# the eight NEXT_PUBLIC_* values from apps/web/.env.example, for production and preview
+# (NEXT_PUBLIC_APP_URL is empty there; use https://app.mooring.live):
 for v in NEXT_PUBLIC_STELLAR_NETWORK NEXT_PUBLIC_RPC_URL NEXT_PUBLIC_NETWORK_PASSPHRASE \
          NEXT_PUBLIC_FACTORY_ADDRESS NEXT_PUBLIC_USDC_SAC NEXT_PUBLIC_CARD_WASM_HASH \
-         NEXT_PUBLIC_DOCS_URL; do
+         NEXT_PUBLIC_DOCS_URL NEXT_PUBLIC_APP_URL; do
   npx vercel env add "$v" production
   npx vercel env add "$v" preview
 done
@@ -376,8 +392,9 @@ Since Instaward #2 week 2 the app reads an indexer that lives in the same Next.j
   `POST /api/cards/:card/track`.
 - **Activity.** `ActivitySection` on the card screen pages `GET /api/cards/:card/activity`:
   payments (with the merchant's verified name), funding, withdrawals, freeze/unfreeze/cancel, merchant
-  changes, policy/signer/label changes, with Stellar Expert links. Refusals never reach the chain and
-  are not listed.
+  changes, policy/signer/label changes, with Stellar Expert links. Refusals never reach the chain;
+  the ones agents report appear as "Refused" rows for the signed-in owner only (see [Alerts](#alerts)).
+  **Export CSV** in the section head downloads the history; the file holds the newest 5 000 rows.
 - **Merchant names.** After an add, the app posts the merchant's URL to
   `POST /api/cards/:card/merchants/:payTo/label`; the server re-resolves the 402 and stores the name
   only if the payee matches, so names are the same on every device and cannot be spoofed. The
@@ -385,6 +402,22 @@ Since Instaward #2 week 2 the app reads an indexer that lives in the same Next.j
 
 Without `DATABASE_URL` the routes answer 503 and the app behaves exactly as before. Everything else
 (ingestion, backfill, schema, API) is in [`docs/indexer.md`](indexer.md).
+
+## Alerts
+
+The card screen has an Alerts panel below the agent section, hidden when the deployment has no
+`MOORING_AUTH_SECRET`. Full guide: [`docs/alerts.md`](alerts.md).
+
+- **Sign-in.** Alert settings are private, so the panel first asks you to sign in. The wallet signs
+  a challenge transaction with sequence number `0`, which can never be submitted to the network; it
+  costs nothing and moves nothing. The session lasts 24 hours.
+- **Settings.** E-mail (confirmed by a mailed link), webhook URL (signed; the secret is shown once),
+  "Payment above (USDC)" and "Balance below (USDC)" amounts, and the switches "Refused payments" and
+  "80 % of period budget".
+- **Test and log.** **Send test** delivers to every usable channel; the panel lists the last five
+  deliveries with their status.
+- **Activity feed.** Signed in as the owner, refused payments appear with their reason, merchant and
+  amount. The CSV export includes them for the owner and only on-chain rows for anyone else.
 
 ## Known limitations and follow-ups
 
@@ -400,9 +433,8 @@ Without `DATABASE_URL` the routes answer 503 and the app behaves exactly as befo
   worker takes it over, so the mainnet section is Rail402's and MPP Router's view only.
 - **Freighter only.** The wallet interface in `lib/wallet` is what a Stellar Wallets Kit adapter
   would implement; multi-wallet support is post-v1.
-- **No activity history.** Payments and owner actions per card need an indexer — RPC keeps
-  events for about 7 days, and policy rejections happen at simulation and leave no on-chain
-  trace. Planned for v1.1.
+- **Refusals are only as complete as the reports.** A refused payment leaves no on-chain trace; it
+  appears only when the agent reports it ([alerts.md](alerts.md#denial-reports)).
 - **Cards created before the app** used a random salt and are not auto-discovered; import them
   with "Add existing card".
 - Open polish items tracked for the fix wave after this PR: the transaction XDR details

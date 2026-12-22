@@ -51,6 +51,7 @@ Other MCP hosts that start stdio servers can run `npx -y @mooring-live/mcp` with
 | `MOORING_DAILY_CAP` | `1` | Local cap in USDC per UTC day. |
 | `MOORING_TOTAL_CAP` | none | Local cap in USDC over all time. |
 | `MOORING_MAX_PER_TX` | none | Local cap in USDC per payment. |
+| `MOORING_REPORT_DENIALS` | on | A denied payment's signed receipt (card, agent, merchant, amount, URL without query, reason; no body or headers) is sent to `MOORING_APP_URL` to alert the card owner; `0` turns it off. |
 
 A `mooring.guard.json` file in the server's working directory (keys `dailyCap`, `totalCap`, `maxPerTx`, as
 decimal USDC strings) overrides the cap variables key by key.
@@ -115,6 +116,9 @@ A refusal is an error result with `ok: false` and one of:
   not include it. `pay` sends the URL, method, body and headers it is given to that URL, plus a signed payment
   if the seller answers 402. Redirects are followed, so a 302 to another host that answers 402 is paid there
   (the card's allowlist still gates `payTo`); the receipt names the original URL.
+- A denied payment's signed receipt is sent to `MOORING_APP_URL` so the card owner can be alerted: card, agent
+  address, merchant, amount, seller URL without its query string, reason, timestamp and signature, never the
+  request body or headers. `MOORING_REPORT_DENIALS=0` turns it off.
 - `claude mcp add --env` writes the values into Claude Code's configuration and your shell history. The
   `.mcp.json` form keeps them in your environment.
 - Local guard: 1 USDC per UTC day unless you set another daily cap. The guard and the stop switch apply before

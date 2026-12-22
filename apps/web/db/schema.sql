@@ -56,3 +56,46 @@ CREATE TABLE IF NOT EXISTS indexer_state (
   backfill_done  boolean NOT NULL DEFAULT false
 );
 INSERT INTO indexer_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
+-- Week 4: denial reports and alerts (owner-only data).
+
+CREATE TABLE IF NOT EXISTS denials (
+  id           text PRIMARY KEY,
+  card         text NOT NULL REFERENCES cards (card),
+  ts           timestamptz NOT NULL,
+  pay_to       text NOT NULL,
+  url          text,
+  amount       numeric(30,0) NOT NULL,
+  reason       text NOT NULL,
+  agent        text NOT NULL,
+  received_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS denials_card_ts_idx ON denials (card, ts DESC);
+
+CREATE TABLE IF NOT EXISTS alert_settings (
+  card               text PRIMARY KEY REFERENCES cards (card),
+  owner              text NOT NULL,
+  email              text,
+  email_verified_at  timestamptz,
+  webhook_url        text,
+  webhook_secret     text,
+  threshold_amount   numeric(30,0),
+  low_balance        numeric(30,0),
+  on_denial          boolean NOT NULL DEFAULT true,
+  on_budget80        boolean NOT NULL DEFAULT true,
+  created_at         timestamptz NOT NULL DEFAULT now(),
+  updated_at         timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS alert_log (
+  id          bigserial PRIMARY KEY,
+  card        text NOT NULL,
+  kind        text NOT NULL,
+  dedupe_key  text NOT NULL,
+  channel     text NOT NULL CHECK (channel IN ('email', 'webhook')),
+  status      text NOT NULL CHECK (status IN ('sent', 'failed', 'skipped')),
+  detail      text,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (dedupe_key, channel)
+);
+CREATE INDEX IF NOT EXISTS alert_log_card_created_idx ON alert_log (card, created_at DESC);

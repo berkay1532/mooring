@@ -90,6 +90,9 @@ vi.mock("@/lib/query/hooks", () => ({
   useContractAction: (build: unknown, opts: never) => fakeUseContractAction(build, opts),
 }));
 
+// Owner sign-in and alert settings have their own suite (alerts-section.test.tsx).
+vi.mock("@/components/cards/AlertsSection", () => ({ AlertsSection: () => null }));
+
 const verifyOwnedCard = vi.fn();
 vi.mock("@/lib/chain/card", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/chain/card")>();

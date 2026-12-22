@@ -4,9 +4,11 @@ import {
   CARD_ERRORS,
   CardPolicyDenied,
   DEFAULT_APP_URL,
+  GUARD_REASONS,
   GuardDenied,
   allowMerchantUrl,
   isAbsoluteHttpUrl,
+  isGuardReason,
   stripQuery,
   PaymentError,
   cardDenialFromEvents,
@@ -16,6 +18,14 @@ import { authFailureEvents, tokenFailureEvents } from "./fixtures/events.js";
 
 const CARD = "CAJPWJBFBM6WMYZBRURA7VW3GKSLMHTHIIZIRFVFKUSAPWX4526YAHCJ";
 const OTHER_CARD = "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA";
+
+describe("isGuardReason", () => {
+  it("accepts exactly the local guard's reasons", () => {
+    expect([...GUARD_REASONS]).toEqual(["stopped", "daily_cap", "total_cap", "max_per_tx"]);
+    expect(GUARD_REASONS.every(isGuardReason)).toBe(true);
+    for (const other of ["over_budget", "unknown", "", "toString"]) expect(isGuardReason(other)).toBe(false);
+  });
+});
 
 describe("classifyContractError", () => {
   it("maps card error codes", () => {

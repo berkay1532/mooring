@@ -51,6 +51,7 @@ vi.mock("../src/scheme.js", async (importOriginal) => ({
 }));
 
 const { pay } = await import("../src/pay.js");
+type PayOptions = import("../src/pay.js").PayOptions;
 
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64");
 const headersOf = (input: RequestInfo | URL, init?: RequestInit) =>
@@ -300,6 +301,112 @@ describe("pay", () => {
     expect(err.detail).toBe("not_payable: 402 without x402 or MPP terms");
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+  describe("denial reports", () => {
+    const REPORT_URL = `https://app.mooring.live/api/cards/${CARD}/denials`;
+    const accepted = () => vi.fn<typeof fetch>(async () => Response.json({ stored: true }));
+    /** A `pay` run the card's pre-check refuses: PAY_TO is not on the allowlist. */
+    const deniedRun = async (extra: Partial<PayOptions>, url = "http://api.test/weather?q=secret#frag") => {
+      vi.mocked(readMerchants).mockResolvedValueOnce([]);
+      const fetch = scripted(x402Challenge);
+      return pay(url, undefined, { ...opts(fetch), ...extra }).then(
+        () => {
+          throw new Error("expected a denial");
+        },
+        (e: unknown) => e,
+      );
+    };
+
+    it("posts the signed denied receipt once, to the app's denials endpoint", async () => {
+      const send = accepted();
+      const receipts: MooringReceipt[] = [];
+      const err = await deniedRun({ report: { fetch: send }, onReceipt: (r) => receipts.push(r) });
+      expect(err).toBeInstanceOf(CardPolicyDenied);
+      expect(send).toHaveBeenCalledTimes(1);
+      const [url, init] = send.mock.calls[0]!;
+      expect(url).toBe(REPORT_URL);
+      expect(init?.method).toBe("POST");
+      expect(new Headers(init?.headers).get("content-type")).toBe("application/json");
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      const body = JSON.parse(init?.body as string) as MooringReceipt;
+      expect(body).toEqual(receipts[0]);
+      expect(body).toMatchObject({ status: "denied", reason: "not_allowlisted", url: "http://api.test/weather" });
+      expect(verifyReceipt(body)).toBe(true);
+    });
+
+    it("posts a guard refusal too", async () => {
+      const send = accepted();
+      const guard = new MemoryGuard({ maxPerTx: "1" });
+      const fetch = scripted(x402Challenge);
+      await expect(
+        pay("http://api.test/weather", undefined, { ...opts(fetch), guard, report: { fetch: send } }),
+      ).rejects.toBeInstanceOf(GuardDenied);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(send.mock.calls[0]![1]?.body as string)).toMatchObject({
+        status: "denied",
+        reason: "max_per_tx",
+      });
+    });
+
+    it.each([
+      [{ url: "https://reports.test/", fetch: accepted() }, "https://other.test", "https://reports.test"],
+      [{ fetch: accepted() }, "https://other.test/", "https://other.test"],
+    ])("prefers report.url, then appUrl", async (report, appUrl, base) => {
+      await deniedRun({ report, appUrl });
+      expect(report.fetch).toHaveBeenCalledWith(`${base}/api/cards/${CARD}/denials`, expect.anything());
+    });
+
+    it("never reports a settled or a failed payment", async () => {
+      const send = accepted();
+      await pay("http://api.test/weather", undefined, {
+        ...opts(scripted(x402Challenge, x402Paid)),
+        report: { fetch: send },
+      });
+      await expect(
+        pay("http://api.test/weather", undefined, {
+          ...opts(
+            scripted(x402Challenge, () => {
+              throw new TypeError("terminated");
+            }),
+          ),
+          report: { fetch: send },
+        }),
+      ).rejects.toBeInstanceOf(PaymentError);
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it.each([undefined, false as const])("is off when report is %s", async (report) => {
+      const global = vi.spyOn(globalThis, "fetch");
+      const err = await deniedRun({ report });
+      expect(err).toBeInstanceOf(CardPolicyDenied);
+      expect(global).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["rejects", () => Promise.reject(new TypeError("offline"))],
+      [
+        "throws synchronously",
+        () => {
+          throw new TypeError("offline");
+        },
+      ],
+      ["answers an error status", async () => new Response("no", { status: 500 })],
+    ] as const)("a report that %s keeps the denial and calls onError", async (_name, send) => {
+      const onError = vi.fn(() => {
+        throw new Error("the error sink failed too");
+      });
+      const err = await deniedRun({ report: { fetch: send as typeof fetch, onError } });
+      expect(err).toBeInstanceOf(CardPolicyDenied);
+      await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+    });
+
+    it("does not wait for the report before rejecting", async () => {
+      const send = vi.fn<typeof fetch>(() => new Promise<Response>(() => {}));
+      const err = await deniedRun({ report: { fetch: send } });
+      expect(err).toBeInstanceOf(CardPolicyDenied);
+      expect(send).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("guard and receipts", () => {
     for (const protocol of ["x402", "mpp"] as const) {
       it(`refuses before signing when the guard says stop and emits a denied receipt (${protocol})`, async () => {

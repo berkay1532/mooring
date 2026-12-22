@@ -17,10 +17,11 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import type { FacilitatorClient } from "@x402/core/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSellerApp } from "../../../apps/seller/src/app.js";
 import type { ChargeRpc } from "../../../apps/seller/src/mpp-card-charge.js";
 import { scaffold } from "../src/scaffold.js";
+import { readEnv } from "../template/src/config.js";
 
 const run = promisify(execFile);
 
@@ -169,6 +170,22 @@ describe("scaffold", () => {
     expect(lines).toHaveLength(1);
     expect(JSON.parse(lines[0]!)).toMatchObject({ status: "settled", txHash: TX_HASH, card: CARD, protocol: "x402" });
   }, 120_000);
+});
+
+describe("template config", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    [undefined, true],
+    ["1", true],
+    ["0", false],
+    [" 0 ", false],
+  ])("MOORING_REPORT_DENIALS=%j reports denials: %s", (value, on) => {
+    vi.stubEnv("MOORING_REPORT_DENIALS", value);
+    expect(readEnv().reportDenials).toBe(on);
+  });
 });
 
 // --- the in-process seller and RPC -----------------------------------------

@@ -57,6 +57,7 @@ variables.
 | `MOORING_DAILY_CAP` | `1` | Local cap in USDC per UTC day. |
 | `MOORING_TOTAL_CAP` | none | Local cap in USDC over all time. |
 | `MOORING_MAX_PER_TX` | none | Local cap in USDC per payment. |
+| `MOORING_REPORT_DENIALS` | on | Sends a denied payment's signed receipt to the app so the card owner can be alerted; `0` turns it off. |
 
 A `mooring.guard.json` file in the server's working directory (keys `dailyCap`, `totalCap`, `maxPerTx`, decimal
 USDC strings) overrides the cap variables key by key.
@@ -87,8 +88,21 @@ authorizes one USDC transfer from the card to the seller. It uses the Soroban RP
 that transfer.
 
 It never sends the agent secret key: signing happens on your machine, and the secret does not appear in tool
-results or receipts. A signed receipt of each payment attempt is appended to `receipts.jsonl` in `MOORING_HOME`
-and is not uploaded.
+results or receipts. A signed receipt of each payment attempt is appended to `receipts.jsonl` in `MOORING_HOME`.
+Only the receipts of denied payments are uploaded, to `MOORING_APP_URL`, as described below.
+
+## What a denial report contains
+
+When a payment is denied (by the card's policy or by a local guard cap or stop switch), its signed
+receipt is sent to the Mooring app so the card owner can be alerted. The report is that receipt:
+
+- the card and the agent's address (public key), with the agent key's signature over the receipt
+- the merchant (`payTo`), the asset, the amount in USDC base units, the network and the protocol
+- the seller URL without its query string or fragment, when the request had an http(s) URL
+- the reason and the timestamp, with the receipt's id, version and `denied` status
+
+It never contains the request body or headers, or any secret key. Settled and failed payments are
+not reported. Turn it off with `MOORING_REPORT_DENIALS=0`.
 
 ## Limits
 

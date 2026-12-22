@@ -72,7 +72,9 @@ Local caps, in decimal USDC: `--daily-cap`, `--total-cap`, `--max-per-tx`. Prece
 then `MOORING_DAILY_CAP`, `MOORING_TOTAL_CAP`, `MOORING_MAX_PER_TX`. `--no-guard` pays without the
 guard (no caps, no stop switch); receipts are still recorded.
 
-Guard and receipts commands (state lives in `~/.mooring`; `MOORING_HOME` overrides it):
+## Guard and receipts commands
+
+State lives in `~/.mooring`; `MOORING_HOME` overrides it.
 
 - `mooring stop [--reason <text>] [--card C…]` stops every payment, or one card's, by writing the
   `stop` file. `mooring resume [--card C…]` lifts it.
@@ -82,6 +84,21 @@ Guard and receipts commands (state lives in `~/.mooring`; `MOORING_HOME` overrid
   (`~/.mooring/receipts.jsonl`) to stdout.
 - `mooring receipts verify [<file>]` checks every receipt's agent signature (default: the ledger);
   it prints `verified <n> receipts`, or `bad signature: <id>` and exits 1.
+
+## What a denial report contains
+
+When a payment is denied (by the card's policy or by a local guard cap or stop switch), its signed
+receipt is sent to the Mooring app so the card owner can be alerted. The report is that receipt:
+
+- the card and the agent's address (public key), with the agent key's signature over the receipt
+- the merchant (`payTo`), the asset, the amount in USDC base units, the network and the protocol
+- the seller URL without its query string or fragment, when the request had an http(s) URL
+- the reason and the timestamp, with the receipt's id, version and `denied` status
+
+It never contains the request body or headers, or any secret key. Settled and failed payments are
+not reported. Turn it off with `mooring pay --no-report` or `MOORING_REPORT_DENIALS=0`.
+
+## More
 
 Cards are managed by their owner in the web app at https://app.mooring.live (`mooring create` makes one from a script).
 Integration guide, error semantics and facilitator constraints:

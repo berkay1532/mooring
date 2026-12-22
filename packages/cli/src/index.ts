@@ -166,6 +166,7 @@ export function buildProgram(deps: CliDeps = realDeps): Command {
     .option("--total-cap <usdc>", "local cap on the card's total spend, in USDC (overrides mooring.guard.json / MOORING_TOTAL_CAP)")
     .option("--max-per-tx <usdc>", "local cap on one payment, in USDC (overrides mooring.guard.json / MOORING_MAX_PER_TX)")
     .option("--no-guard", "pay without the local guard (no caps, no stop switch); receipts are still recorded")
+    .option("--no-report", "do not send a denied payment's signed receipt to the Mooring app (or MOORING_REPORT_DENIALS=0)")
     .option("--json", "print { protocol, settlement, receipt } as JSON instead of the response")
     .action(
       async (
@@ -180,6 +181,7 @@ export function buildProgram(deps: CliDeps = realDeps): Command {
           totalCap?: string;
           maxPerTx?: string;
           guard: boolean;
+          report: boolean;
           json?: boolean;
         },
       ) => {
@@ -225,6 +227,7 @@ export function buildProgram(deps: CliDeps = realDeps): Command {
             rpcUrl: opts.rpc,
             precheck: opts.precheck,
             guard,
+            report: opts.report && deps.env.MOORING_REPORT_DENIALS?.trim() !== "0" ? {} : false,
             onReceipt: (r) => deps.appendReceipt(stateDir, r),
           });
           if (opts.json) {
