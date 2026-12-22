@@ -10,6 +10,7 @@ import {
   readCardInfo,
   readMerchants,
   signCardAuthEntries,
+  type DeniedMerchant,
   type Explanation,
   type NetworkConfig,
   type StellarNetwork,
@@ -45,11 +46,12 @@ export interface PreflightOptions {
   /** Signs the card's auth entries for the enforcing simulation. */
   agent?: Keypair;
   facilitatorUrl: string;
+  /** Sent to the network's own facilitator only, never to a custom one on another origin. */
   ozApiKey?: string;
 }
 
 export interface PreflightFlow {
-  mode: "lower_bound" | "enforcing" | "skipped";
+  mode: "unsigned" | "enforcing" | "skipped";
   /** The local policy mirror's verdict; `null` when it would allow the payment. */
   precheck?: string | null;
   /** Stroops. */
@@ -92,6 +94,8 @@ export interface PreflightReport {
     note?: string;
   };
   flow?: PreflightFlow;
+  /** Options that had no effect. */
+  warnings?: string[];
   /** False only when an attempted section failed. */
   ok: boolean;
 }
@@ -101,12 +105,11 @@ const AUTH_LEDGERS = 12;
 const FACILITATOR_TIMEOUT_MS = 10_000;
 const ERROR_MAX = 300;
 
-const LOWER_BOUND_NOTE =
-  "lower bound: the auth entries are unsigned, so the card's __check_auth does not run; " +
-  "the resource fee excludes its cost and a refusal by the card cannot be observed. " +
-  "Do not read it as a fee estimate: it also prices the unsigned nonce at its longest lifetime, " +
-  "which can put it far above what a signed payment costs. " +
-  "Set AGENT_SECRET (or --agent-secret-env) for the enforcing check.";
+const UNSIGNED_NOTE =
+  "unsigned simulation: no fee estimate — unsigned simulations include nonce rent and ask for about " +
+  "1 000 000 stroops; compare only the enforcing figure (run with --card)";
+const NO_CARD_WARNING = "--merchant and --amount do nothing without --card: no payment was checked";
+const KEY_NOT_SENT_NOTE = "custom facilitator: API key not sent";
 const PUBNET_NO_CARD_NOTE =
   "no Mooring card on pubnet (factory not deployed); flow check skipped. " +
   "For comparison, card-paid transfers measured on testnet cost 33 926 stroops (1 merchant) " +
@@ -133,9 +136,13 @@ export function realPreflightDeps(net: NetworkConfig): PreflightDeps {
 
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
-/** One line of an error, without the RPC URL: a provider's URL usually carries its API key. */
-function errorLine(err: unknown, net: NetworkConfig): string {
+/**
+ * One line of an error, without the RPC URL (a provider's URL usually carries
+ * its API key) and without `secret`; both go before the text is cut.
+ */
+function errorLine(err: unknown, net: NetworkConfig, secret?: string): string {
   let text = messageOf(err).split(net.rpcUrl).join("<rpc>");
+  if (secret) text = text.split(secret).join("[api key]");
   const secretPart = net.rpcUrl.replace(/^\w+:\/\/[^/?#]*/, "");
   if (secretPart.length > 1) text = text.split(secretPart).join("<rpc path>");
   return text.split("\n")[0]!.trim().slice(0, ERROR_MAX) || "unknown error";
@@ -196,8 +203,20 @@ function kindsFor(body: unknown, network: StellarNetwork): string[] {
     .map((k) => `${String(k!.scheme)}${k!.x402Version === undefined ? "" : ` (x402 v${String(k!.x402Version)})`}`);
 }
 
+/** Whether `url` is on the origin the API key belongs to. */
+function takesApiKey(url: string, network: NetworkConfig): boolean {
+  return URL.canParse(url) && new URL(url).origin === new URL(network.facilitatorUrl).origin;
+}
+
 async function checkFacilitator(opts: PreflightOptions, deps: PreflightDeps): Promise<PreflightReport["facilitator"]> {
-  const { facilitatorUrl: url, ozApiKey, network } = opts;
+  const { facilitatorUrl: url, network } = opts;
+  const ozApiKey = takesApiKey(url, network) ? opts.ozApiKey : undefined;
+  const withheld = opts.ozApiKey !== undefined && ozApiKey === undefined;
+  /** The note, with the API key taken out of it: an error may quote the request's headers. */
+  const note = (text?: string): { note?: string } => {
+    const parts = [text, withheld ? KEY_NOT_SENT_NOTE : undefined].filter((t) => t !== undefined).join("; ");
+    return parts ? { note: opts.ozApiKey ? parts.replaceAll(opts.ozApiKey, "[api key]") : parts } : {};
+  };
   const started = deps.now();
   try {
     const res = await deps.fetch(`${url.replace(/\/+$/, "")}/supported`, {
@@ -206,13 +225,13 @@ async function checkFacilitator(opts: PreflightOptions, deps: PreflightDeps): Pr
     });
     const seen = { url, reachable: true, status: res.status, latencyMs: deps.now() - started };
     if (res.status === 401) {
-      return { ...seen, ok: true, note: ozApiKey ? "API key required (the configured key was not accepted)" : "API key required" };
+      return { ...seen, ok: true, ...note(ozApiKey ? "API key required (the configured key was not accepted)" : "API key required") };
     }
-    if (!res.ok) return { ...seen, ok: false, note: `HTTP ${res.status}` };
+    if (!res.ok) return { ...seen, ok: false, ...note(`HTTP ${res.status}`) };
     const kinds = kindsFor(await res.json().catch(() => null), network.network);
-    return { ...seen, ok: true, kinds, ...(kinds.length ? {} : { note: `no kinds listed for ${network.network}` }) };
+    return { ...seen, ok: true, kinds, ...note(kinds.length ? undefined : `no kinds listed for ${network.network}`) };
   } catch (err) {
-    return { url, ok: false, reachable: false, status: null, latencyMs: deps.now() - started, note: errorLine(err, network) };
+    return { url, ok: false, reachable: false, status: null, latencyMs: deps.now() - started, ...note(errorLine(err, network, opts.ozApiKey)) };
   }
 }
 
@@ -227,10 +246,14 @@ function toXlm(stroops: bigint): string {
  * failed. The host names the card and its error in a diagnostic event; whether
  * the error text repeats that event log depends on the RPC version.
  */
-function cardRefusal(sim: Api.SimulateTransactionErrorResponse, card: string): Explanation | null {
+function cardRefusal(
+  sim: Api.SimulateTransactionErrorResponse,
+  card: string,
+  merchant: DeniedMerchant,
+): Explanation | null {
   const denial = cardDenialFromEvents(sim.events ?? [], card);
   const refusal = denial
-    ? explainDenial(new CardPolicyDenied(denial.reason, "simulate", { contractError: denial.code, card }))
+    ? explainDenial(new CardPolicyDenied(denial.reason, "simulate", { contractError: denial.code, card, merchant }))
     : explainDenial(new Error(sim.error));
   return refusal.code === "unknown" ? null : refusal;
 }
@@ -246,7 +269,7 @@ async function checkFlow(
   deps: PreflightDeps,
 ): Promise<PreflightFlow> {
   const { network: net, card, merchant, amount, agent } = opts;
-  const flow: PreflightFlow = { mode: agent ? "enforcing" : "lower_bound" };
+  const flow: PreflightFlow = { mode: agent ? "enforcing" : "unsigned" };
   try {
     const [info, merchants] = await Promise.all([
       deps.readCardInfo(net.rpcUrl, net.passphrase, card),
@@ -293,10 +316,10 @@ async function checkFlow(
       await deps.signCardAuthEntries(tx, card, agent, ledger + AUTH_LEDGERS);
       sim = await deps.rpc.simulateTransaction(tx.built!);
     } else {
-      flow.note = LOWER_BOUND_NOTE;
+      flow.note = UNSIGNED_NOTE;
     }
     if (sim && Api.isSimulationError(sim)) {
-      const refusal = cardRefusal(sim, card);
+      const refusal = cardRefusal(sim, card, { payTo: merchant, amount: units.toString(), network: net.network });
       if (!refusal) throw new Error(`Stellar simulation failed: ${sim.error}`);
       flow.refusal = refusal;
       flow.note = "the card refused the payment, so no fee was measured";
@@ -334,12 +357,15 @@ export async function runPreflight(opts: PreflightOptions, deps: PreflightDeps):
     asset,
     facilitator,
     ...(flow ? { flow } : {}),
+    ...(opts.card === undefined && (opts.merchant !== undefined || opts.amount !== undefined)
+      ? { warnings: [NO_CARD_WARNING] }
+      : {}),
     ok: chain.ok && asset.ok && facilitator.ok && !flow?.error,
   };
 }
 
 const MODE_LABEL: Record<PreflightFlow["mode"], string> = {
-  lower_bound: "lower bound",
+  unsigned: "unsigned",
   enforcing: "enforcing",
   skipped: "skipped",
 };
@@ -373,7 +399,10 @@ export function renderPreflight(report: PreflightReport): string {
     section(`Flow (${MODE_LABEL[flow.mode]})`, [
       flow.precheck !== undefined && `Local policy check: ${flow.precheck ?? "allowed"}`,
       flow.signers && `Auth entry signers: ${flow.signers.join(", ")}`,
-      flow.refusal && `Refused: ${flow.refusal.title} [${flow.refusal.code}]. Next: ${flow.refusal.fix}`,
+      flow.refusal && `Refused: ${flow.refusal.title} [${flow.refusal.code}]`,
+      flow.refusal && `Cause: ${flow.refusal.cause}`,
+      flow.refusal && `Next: ${flow.refusal.fix}`,
+      flow.refusal?.fixUrl !== undefined && `Allow it: ${flow.refusal.fixUrl}`,
       flow.minResourceFee !== undefined && `Resource fee: ${flow.minResourceFee} stroops`,
       flow.feeEstimateStroops !== undefined &&
         `Fee estimate (inclusion p50 + resource fee): ${flow.feeEstimateStroops} stroops (${flow.feeEstimateXlm} XLM)`,
@@ -381,6 +410,7 @@ export function renderPreflight(report: PreflightReport): string {
       flow.error !== undefined && `Failed: ${flow.error}`,
     ]);
   }
+  if (report.warnings) section("Warnings", report.warnings);
   lines.push("", `Result: ${report.ok ? "ok" : "failed"}`);
   return lines.join("\n");
 }

@@ -2,6 +2,7 @@ import {
   CardPolicyDenied,
   GuardDenied,
   PaymentError,
+  PubnetLocked,
   explainDenial,
   type CardInfo,
   type Explanation,
@@ -11,13 +12,11 @@ import {
   type pay,
 } from "@mooring-live/x402-client";
 import type { appendReceipt, readReceipts } from "@mooring-live/x402-client/node";
-import { Keypair, Networks } from "@stellar/stellar-sdk";
+import { Keypair } from "@stellar/stellar-sdk";
 import { z } from "zod";
 import type { McpConfig } from "./config.js";
 import { isoFromUnix, usdc } from "./format.js";
 
-/** The default RPC on testnet; pubnet has none, so its config requires one. */
-const TESTNET_RPC_URL = "https://soroban-testnet.stellar.org";
 const DIRECTORY_TIMEOUT_MS = 10_000;
 const RECENT_RECEIPTS = 5;
 /** Longest response body `pay` hands to the agent, in characters. */
@@ -154,15 +153,13 @@ export type ToolResult<T> =
 /** The tools' behaviour, apart from the MCP protocol: every dependency is passed in. */
 export function createMooringTools(deps: ToolDeps) {
   const { config } = deps;
-  const rpcUrl = config.rpcUrl ?? TESTNET_RPC_URL;
-  const passphrase = config.network === "stellar:pubnet" ? Networks.PUBLIC : Networks.TESTNET;
+  const { network, rpcUrl, passphrase, usdc: usdcContract } = config.network;
 
   /** Takes the agent secret and the RPC URL (which may carry an API key) out of a text. */
   function scrub(text: string): string {
     let out = text;
     if (config.agentSecret) out = out.replaceAll(config.agentSecret, "[agent secret]");
-    if (config.rpcUrl) out = out.replaceAll(config.rpcUrl, "[rpc url]");
-    return out;
+    return out.replaceAll(rpcUrl, "[rpc url]");
   }
 
   function failure(error: "transport" | "config", err: unknown) {
@@ -176,7 +173,7 @@ export function createMooringTools(deps: ToolDeps) {
    */
   async function readDirectory(): Promise<{ items: DirectoryItem[]; sent: number } | null> {
     try {
-      const res = await deps.fetch(`${config.appUrl}/api/directory?network=${encodeURIComponent(config.network)}`, {
+      const res = await deps.fetch(`${config.appUrl}/api/directory?network=${encodeURIComponent(network)}`, {
         signal: AbortSignal.timeout(DIRECTORY_TIMEOUT_MS),
       });
       if (!res.ok) return null;
@@ -199,7 +196,7 @@ export function createMooringTools(deps: ToolDeps) {
         ? `The service directory at ${config.appUrl} could not be read; try again later.`
         : directory.sent > 0
           ? "The directory answered in a shape this version does not understand"
-          : `The directory lists no payable services on ${config.network}.`;
+          : `The directory lists no payable services on ${network}.`;
       return { ok: true, data: { services: [], note } };
     }
     const allowlist = await deps.readMerchants(rpcUrl, passphrase, config.card).catch(() => null);
@@ -265,7 +262,7 @@ export function createMooringTools(deps: ToolDeps) {
         data: {
           card: config.card,
           label: info.label,
-          network: config.network,
+          network,
           state: STATE_NAMES[info.state],
           expiresAt: isoFromUnix(info.policy.expiry),
           balance: usdc(info.balance),
@@ -373,11 +370,6 @@ export function createMooringTools(deps: ToolDeps) {
 
   async function payService(args: PayArgs): Promise<ToolResult<PayOut>> {
     const { url, method, body, headers } = PayArgs.parse(args);
-    // The configuration enforces this too; no payment path relies on that alone.
-    if (config.network === "stellar:pubnet") {
-      if (!config.allowPubnet) return { ok: false, denial: explainDenial({ code: "pubnet_locked" }) };
-      if (!config.rpcUrl) return { ok: false, denial: explainDenial({ code: "rpc_required" }) };
-    }
     if (!config.agentSecret) {
       return failure("config", new Error("MOORING_AGENT_SECRET is not set, so this server cannot pay."));
     }
@@ -394,8 +386,10 @@ export function createMooringTools(deps: ToolDeps) {
         {
           card: config.card,
           agent,
-          network: config.network,
+          network,
           rpcUrl,
+          usdc: usdcContract,
+          allowPubnet: config.allowPubnet,
           appUrl: config.appUrl,
           guard: deps.guard,
           report: config.reportDenials ? { url: config.appUrl } : false,
@@ -413,6 +407,8 @@ export function createMooringTools(deps: ToolDeps) {
       if (err instanceof GuardDenied || err instanceof CardPolicyDenied || err instanceof PaymentError) {
         return refusal(err);
       }
+      // `pay()` holds the network gate; the configuration was checked by the same one.
+      if (err instanceof PubnetLocked) return { ok: false, denial: explainDenial(err) };
       return failure("transport", err);
     }
   }

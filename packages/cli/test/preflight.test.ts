@@ -3,7 +3,7 @@ import { Keypair, nativeToScVal } from "@stellar/stellar-sdk";
 import { USDC_BY_NETWORK, resolveNetwork } from "@mooring-live/x402-client";
 import { authFailureEvents } from "../../x402-client/test/fixtures/events.js";
 import { buildProgram } from "../src/index.js";
-import { renderPreflight, runPreflight, type PreflightDeps } from "../src/preflight.js";
+import { realPreflightDeps, renderPreflight, runPreflight, type PreflightDeps } from "../src/preflight.js";
 
 const CARD = "CAJPWJBFBM6WMYZBRURA7VW3GKSLMHTHIIZIRFVFKUSAPWX4526YAHCJ";
 const MERCHANT = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 2)).publicKey();
@@ -140,13 +140,13 @@ describe("runPreflight", () => {
     expect(sendTransaction).not.toHaveBeenCalled();
   });
 
-  it("labels the flow a lower bound without an agent key, and signs nothing", async () => {
+  it("labels the flow unsigned without an agent key, and signs nothing", async () => {
     const { deps, calls } = fake();
     const report = await runPreflight(flow, deps);
-    expect(report.flow).toMatchObject({ mode: "lower_bound", minResourceFee: "30000", signers: [CARD] });
+    expect(report.flow).toMatchObject({ mode: "unsigned", minResourceFee: "30000", signers: [CARD] });
     // The unsigned nonce is priced at its longest lifetime, so this figure is no fee estimate.
     expect(report.flow!.feeEstimateStroops).toBeUndefined();
-    expect(report.flow!.note).toContain("lower bound");
+    expect(report.flow!.note).toContain("unsigned simulation: no fee estimate");
     expect(calls).toEqual(["build"]);
   });
 
@@ -221,13 +221,59 @@ describe("runPreflight", () => {
     expect(report.ok).toBe(true);
   });
 
-  it("sends the API key as a Bearer to <facilitator>/supported and never reports it", async () => {
+  const OZ = TESTNET.facilitatorUrl;
+  const authorizationOf = (spies: ReturnType<typeof fake>["spies"]) =>
+    new Headers(spies.fetch.mock.calls[0]![1]!.headers).get("authorization");
+
+  it("sends the API key as a Bearer to the network's facilitator and never reports it", async () => {
     const { deps, spies } = fake();
-    const report = await runPreflight({ ...base, facilitatorUrl: `${FACILITATOR}/`, ozApiKey: "test-key" }, deps);
-    const [url, init] = spies.fetch.mock.calls[0]!;
-    expect(url).toBe(`${FACILITATOR}/supported`);
-    expect(new Headers(init!.headers).get("authorization")).toBe("Bearer test-key");
+    const report = await runPreflight({ ...base, facilitatorUrl: `${OZ}/`, ozApiKey: "test-key" }, deps);
+    expect(spies.fetch.mock.calls[0]![0]).toBe(`${OZ}/supported`);
+    expect(authorizationOf(spies)).toBe("Bearer test-key");
+    expect(report.facilitator.note).toBeUndefined();
     expect(JSON.stringify(report)).not.toContain("test-key");
+  });
+
+  it.each([
+    FACILITATOR,
+    "http://channels.openzeppelin.com/x402",
+    "https://channels.openzeppelin.com.example/x402",
+    "https://channels.openzeppelin.com:8443/x402",
+  ])("does not send the API key to a custom facilitator: %s", async (facilitatorUrl) => {
+    const { deps, spies } = fake();
+    const report = await runPreflight({ ...base, facilitatorUrl, ozApiKey: "test-key" }, deps);
+    expect(spies.fetch.mock.calls[0]![0]).toBe(`${facilitatorUrl}/supported`);
+    expect(authorizationOf(spies)).toBeNull();
+    expect(report.facilitator).toMatchObject({ ok: true, note: "custom facilitator: API key not sent" });
+    expect(renderPreflight(report)).toContain("Note: custom facilitator: API key not sent");
+  });
+
+  it("keeps the facilitator's own note next to the withheld key's", async () => {
+    const { deps } = fake({ deps: { fetch: async () => new Response("", { status: 401 }) } });
+    const report = await runPreflight({ ...base, ozApiKey: "test-key" }, deps);
+    expect(report.facilitator.note).toBe("API key required; custom facilitator: API key not sent");
+  });
+
+  it("takes the API key out of a facilitator error", async () => {
+    const fetchFn = async () => Promise.reject(new Error(`${"x".repeat(290)} invalid header: Bearer test-api-key`));
+    const { deps } = fake({ deps: { fetch: fetchFn } });
+    const report = await runPreflight({ ...base, facilitatorUrl: OZ, ozApiKey: "test-api-key" }, deps);
+    expect(report.facilitator.ok).toBe(false);
+    expect(JSON.stringify(report)).not.toMatch(/test-/);
+    const short = fake({ deps: { fetch: async () => Promise.reject(new Error("bad header Bearer test-api-key")) } });
+    const { facilitator } = await runPreflight({ ...base, facilitatorUrl: OZ, ozApiKey: "test-api-key" }, short.deps);
+    expect(facilitator.note).toBe("bad header Bearer [api key]");
+  });
+
+  it("warns that --merchant and --amount do nothing without --card", async () => {
+    for (const given of [{ merchant: MERCHANT }, { amount: "0.001" }]) {
+      const report = await runPreflight({ ...base, ...given }, fake().deps);
+      expect(report.warnings).toEqual([expect.stringContaining("without --card")]);
+      expect(report.ok).toBe(true);
+      expect(renderPreflight(report)).toContain("## Warnings");
+    }
+    expect((await runPreflight(flow, fake().deps)).warnings).toBeUndefined();
+    expect((await runPreflight(base, fake().deps)).warnings).toBeUndefined();
   });
 
   it("tolerates a /supported body of another shape", async () => {
@@ -274,7 +320,7 @@ describe("renderPreflight", () => {
     }
     expect(enforcing).toContain("33926 stroops (0.0033926 XLM)");
     expect(enforcing).toContain("Result: ok");
-    expect(renderPreflight(await runPreflight(flow, fake().deps))).toContain("## Flow (lower bound)");
+    expect(renderPreflight(await runPreflight(flow, fake().deps))).toContain("## Flow (unsigned)");
     expect(renderPreflight(await runPreflight({ ...base, network: PUBNET }, fake().deps))).toContain("## Flow (skipped)");
   });
 
@@ -282,6 +328,23 @@ describe("renderPreflight", () => {
     const text = renderPreflight(await runPreflight({ ...flow, agent: AGENT }, fake({ enforcing: { error: refusal(8) } }).deps));
     expect(text).toContain("The card's budget for this period is used up");
     expect(text).toContain("over_budget");
+    expect(text).toContain("Cause: This would put the card over its budget for the current period.");
+    expect(text).toContain("Next: Wait until the period resets");
+    expect(text).not.toContain("Allow it:");
+  });
+
+  it("prints the allow link of a refusal that has one", async () => {
+    const report = await runPreflight({ ...flow, agent: AGENT }, fake({ enforcing: refusalInEvents(6) }).deps);
+    report.flow!.refusal!.fixUrl = "https://app.example/allow?card=C";
+    expect(renderPreflight(report)).toContain("- Allow it: https://app.example/allow?card=C");
+  });
+});
+
+describe("realPreflightDeps", () => {
+  it("exposes the four read methods of the RPC and no way to submit", () => {
+    const { rpc } = realPreflightDeps(TESTNET);
+    expect(Object.keys(rpc).sort()).toEqual(["getFeeStats", "getHealth", "getLatestLedger", "simulateTransaction"]);
+    expect("sendTransaction" in rpc).toBe(false);
   });
 });
 
@@ -321,7 +384,7 @@ describe("mooring preflight", () => {
     const named = await run([...FLOW_ARGS, "--json", "--agent-secret-env", "OTHER"], fake().deps, { OTHER: AGENT.secret() });
     expect(JSON.parse(named.out).flow.mode).toBe("enforcing");
     const none = await run([...FLOW_ARGS, "--json"], fake().deps);
-    expect(JSON.parse(none.out).flow.mode).toBe("lower_bound");
+    expect(JSON.parse(none.out).flow.mode).toBe("unsigned");
   });
 
   it("exits 1 on a malformed agent secret without printing it", async () => {
@@ -330,11 +393,19 @@ describe("mooring preflight", () => {
     expect(code).toBe(1);
   });
 
-  it("--facilitator overrides the network's facilitator and OZ_API_KEY is sent", async () => {
+  it("--facilitator overrides the network's facilitator, without OZ_API_KEY", async () => {
     const { deps, spies } = fake();
-    await run(["--facilitator", FACILITATOR], deps, { OZ_API_KEY: "test-key" });
+    const { out } = await run(["--facilitator", FACILITATOR], deps, { OZ_API_KEY: "test-key" });
     const [url, init] = spies.fetch.mock.calls[0]!;
     expect(url).toBe(`${FACILITATOR}/supported`);
-    expect(new Headers(init!.headers).get("authorization")).toBe("Bearer test-key");
+    expect(new Headers(init!.headers).get("authorization")).toBeNull();
+    expect(out).toContain("custom facilitator: API key not sent");
+  });
+
+  it("sends OZ_API_KEY to the network's own facilitator", async () => {
+    const { deps, spies } = fake();
+    const { out } = await run([], deps, { OZ_API_KEY: "test-key" });
+    expect(new Headers(spies.fetch.mock.calls[0]![1]!.headers).get("authorization")).toBe("Bearer test-key");
+    expect(out).not.toContain("test-key");
   });
 });

@@ -389,7 +389,7 @@ export function buildProgram(deps: CliDeps = realDeps): Command {
     .option("--card <address>", "card contract address (C...) to check a payment from")
     .option("--merchant <address>", "who the simulated payment goes to (G... or C...)")
     .option("--amount <usdc>", "the simulated payment, in USDC (e.g. 0.001)")
-    .option("--facilitator <url>", "x402 facilitator to check (default: OZ Channels for the network; OZ_API_KEY is sent when set)")
+    .option("--facilitator <url>", "x402 facilitator to check (default: OZ Channels for the network; OZ_API_KEY is sent when set, and only to channels.openzeppelin.com)")
     .option(
       "--agent-secret-env <name>",
       "env var holding the agent's Stellar secret key; when it is set, the payment is signed and simulated with the card's policy enforced",

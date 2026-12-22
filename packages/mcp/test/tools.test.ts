@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { CardInfo, Guard, GuardSnapshot, Receipt } from "@mooring-live/x402-client";
+import { resolveNetwork } from "@mooring-live/x402-client";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { describe, expect, it, vi } from "vitest";
 import type { McpConfig } from "../src/config.js";
@@ -14,7 +15,7 @@ const UNLISTED = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 2)).publicKey();
 const config: McpConfig = {
   card: CARD,
   agentSecret: AGENT.secret(),
-  network: "stellar:testnet",
+  network: resolveNetwork({}, {}),
   appUrl: "https://app.example.com",
   stateDir: "/state",
   caps: { dailyCap: "10000000" },
@@ -266,7 +267,7 @@ describe("cardStatus", () => {
     const rpcUrl = "https://rpc.example.com/key-123";
     const tools = createMooringTools(
       deps({
-        config: { ...config, rpcUrl },
+        config: { ...config, network: { ...config.network, rpcUrl } },
         readCardInfo: async () => {
           throw new Error(`connect ECONNREFUSED ${rpcUrl}`);
         },

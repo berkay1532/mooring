@@ -238,7 +238,11 @@ describe("template config", () => {
   it("defaults to testnet and refuses an unknown network", () => {
     vi.stubEnv("MOORING_NETWORK", undefined);
     vi.stubEnv("MOORING_RPC_URL", undefined);
-    expect(readEnv()).toMatchObject({ network: "stellar:testnet", passphrase: PASSPHRASE });
+    expect(readEnv()).toMatchObject({
+      network: "stellar:testnet",
+      rpcUrl: "https://soroban-testnet.stellar.org",
+      passphrase: PASSPHRASE,
+    });
     vi.stubEnv("MOORING_NETWORK", "mainnet");
     expect(refusal()).toBe(new PubnetLocked("invalid_network").message);
   });

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { CardInfo, Guard, GuardSnapshot, Receipt } from "@mooring-live/x402-client";
+import { resolveNetwork } from "@mooring-live/x402-client";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { vi } from "vitest";
 import type { McpConfig } from "../src/config.js";
@@ -14,7 +15,7 @@ export const DIRECTORY = JSON.parse(readFileSync(new URL("./fixtures/directory.j
 export const config: McpConfig = {
   card: CARD,
   agentSecret: AGENT.secret(),
-  network: "stellar:testnet",
+  network: resolveNetwork({}, {}),
   appUrl: "https://app.example.com",
   stateDir: "/state",
   caps: { dailyCap: "10000000" },

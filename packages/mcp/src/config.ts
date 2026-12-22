@@ -1,6 +1,6 @@
 import os from "node:os";
 import path from "node:path";
-import { DEFAULT_APP_URL, parseGuardConfig, resolveNetwork, type GuardCaps, type StellarNetwork } from "@mooring-live/x402-client";
+import { DEFAULT_APP_URL, parseGuardConfig, resolveNetwork, type GuardCaps, type NetworkConfig } from "@mooring-live/x402-client";
 import { loadGuardConfig } from "@mooring-live/x402-client/node";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 
@@ -10,8 +10,8 @@ const DEFAULT_DAILY_CAP = "1";
 export type McpConfig = {
   card: string;
   agentSecret?: string;
-  network: StellarNetwork;
-  rpcUrl?: string;
+  /** The resolved network: its RPC URL, passphrase and USDC contract. */
+  network: NetworkConfig;
   /** No trailing slash. */
   appUrl: string;
   stateDir: string;
@@ -47,9 +47,8 @@ export function configFromEnv(
     }
   }
 
-  const rpcUrl = read("MOORING_RPC_URL");
   const allowPubnet = read("MOORING_ALLOW_PUBNET") === "1";
-  const { network } = resolveNetwork({ network: read("MOORING_NETWORK"), rpcUrl, allowPubnet }, env);
+  const network = resolveNetwork({ network: read("MOORING_NETWORK"), rpcUrl: read("MOORING_RPC_URL"), allowPubnet }, env);
 
   const appUrl = (read("MOORING_APP_URL") ?? DEFAULT_APP_URL).replace(/\/+$/, "");
   if (!/^https?:\/\//.test(appUrl) || !URL.canParse(appUrl)) {
@@ -68,7 +67,6 @@ export function configFromEnv(
     card,
     agentSecret,
     network,
-    rpcUrl,
     appUrl,
     stateDir: read("MOORING_HOME") ?? path.join(home, ".mooring"),
     caps,

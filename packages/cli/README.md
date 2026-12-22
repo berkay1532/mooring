@@ -92,13 +92,13 @@ The report has four sections:
 
 - **Chain**: RPC health, latest ledger, protocol version, Soroban inclusion fee (p50, p90, max).
 - **Asset**: the network's USDC contract, with its `name`, `symbol` and `decimals`.
-- **Facilitator**: `GET <facilitator>/supported` (`--facilitator <url>` checks another one). `OZ_API_KEY`
-  is sent as a Bearer token when set; a `401` without it counts as reachable.
+- **Facilitator**: `GET <facilitator>/supported` (`--facilitator <url>` checks another one). `OZ_API_KEY`,
+  when set, is sent as a Bearer token to `https://channels.openzeppelin.com` only; for a custom
+  facilitator elsewhere the report notes that the key was not sent. A `401` counts as reachable.
 - **Flow** (with `--card`): the local policy check of `--merchant` and `--amount`, then the simulated
   transfer with its resource fee.
-  - *Without an agent key*: the card's `__check_auth` does not run, so a refusal by the card cannot
-    be observed and no fee estimate is shown. The section is labelled `lower bound`, but the unsigned
-    resource fee is not one: it includes nonce rent and asks about 1 000 000 stroops.
+  - *Unsigned*, without an agent key: the card's `__check_auth` does not run, so a refusal by the card
+    cannot be observed. The unsigned flow section is not a fee estimate.
   - *Enforcing*, when `AGENT_SECRET` (or the variable named by `--agent-secret-env`) is set: the
     authorization is signed, valid for 12 ledgers (about a minute), and simulated with the card's
     policy enforced. This mode adds the fee estimate (inclusion p50 + resource fee). The signed authorization is sent to your RPC provider for that simulation, so

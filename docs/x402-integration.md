@@ -340,9 +340,8 @@ local policy check and a simulation of the transfer. It **never submits a transa
   `__check_auth` runs: the report shows a refusal, or the resource fee and a fee estimate. Only this
   figure is comparable with the testnet measurements of 33 926 (1 merchant) and 49 380
   (32 merchants) stroops.
-- **Without one**, the report labels the flow `lower bound`, but an unsigned simulation is not a
-  lower bound: it includes nonce rent and asks ≈1 000 000 stroops. No fee estimate is shown, and a
-  refusal by the card cannot be observed.
+- **Without one**, the unsigned flow section is not a fee estimate, and a refusal by the card cannot
+  be observed.
 
 Options and exit codes are in the [CLI README](../packages/cli/README.md#preflight).
 

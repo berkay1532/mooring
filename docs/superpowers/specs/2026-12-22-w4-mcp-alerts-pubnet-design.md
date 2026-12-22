@@ -321,12 +321,12 @@ testnet-only (factory/wasm) and `deploymentFor` keeps its message.
      (soroban inclusion fee p50/p90/max);
   2. asset: USDC SAC address for the network, `name/symbol/decimals` read by simulating the
      SAC's read functions from a throwaway keypair as source;
-  3. facilitator: `GET <facilitator>/supported` (with `OZ_API_KEY` as Bearer when set): lists
+  3. facilitator: `GET <facilitator>/supported` (with `OZ_API_KEY` as Bearer when set, to the OpenZeppelin origin only): lists
      kinds for the network or reports `401 (API key required)`; reachability and latency;
   4. flow (when `--card` is given): `readCardInfo` + `readMerchants`, `precheck` of
      `--merchant/--amount`, then `buildCardTransfer` + `simulateTransaction`. Without an agent
-     key the report is labelled **lower bound** (unsigned auth entries: `__check_auth` does not
-     run, so `minResourceFee` excludes its cost and no card refusal can be observed). With
+     key the flow is labelled **unsigned** (`__check_auth` does not run, so no card refusal can be
+     observed, and `minResourceFee` includes nonce rent, so it is not a fee estimate). With
      `--agent-secret-env <NAME>` (default `AGENT_SECRET` when the variable is set) the entries are
      signed with `signCardAuthEntries` and simulated again with enforcement, still never
      submitted: the report then carries the enforcing `minResourceFee`, the auth entries' signers
@@ -412,7 +412,7 @@ An independent reader of this document raised seven questions; the answers are f
 sections above and listed here for the owner:
 
 1. T7 was written backwards; fixed: retry on a 402 with the bad-sequence text, 5xx → unconfirmed.
-2. Preflight may sign auth entries with an optional agent key for an enforcing simulation; unsigned runs are labelled a lower bound.
+2. Preflight may sign auth entries with an optional agent key for an enforcing simulation; unsigned runs are labelled `unsigned` and carry no fee estimate.
 3. Denials are owner-only in the feed and CSV (session required); anonymous readers see on-chain data only.
 4. Alert e-mail addresses must be confirmed (stateless token) before anything else is sent to them; tests and confirmations are rate-limited.
 5. Order: PR D (MCP) → PR E (alerts) → PR F (pubnet, runbook, backlog, evidence); evidence from local runs is labelled local; the backlog batch is the first thing dropped if time runs out.

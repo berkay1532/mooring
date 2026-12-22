@@ -1,4 +1,12 @@
-import { CardPolicyDenied, GuardDenied, PaymentError, type PayResult, type pay } from "@mooring-live/x402-client";
+import {
+  CardPolicyDenied,
+  GuardDenied,
+  PaymentError,
+  pay as clientPay,
+  resolveNetwork,
+  type PayResult,
+  type pay,
+} from "@mooring-live/x402-client";
 import { describe, expect, it, vi } from "vitest";
 import { createMooringTools, type ToolDeps } from "../src/tools.js";
 import { AGENT, CARD, MERCHANT, USDC, config, deps, receipt } from "./helpers.js";
@@ -181,7 +189,7 @@ describe("pay", () => {
   it("reports other failures as transport errors without the secret or the RPC URL", async () => {
     const rpcUrl = "https://rpc.example.com/key-123";
     const err = new TypeError(`fetch failed ${rpcUrl} ${AGENT.secret()}`);
-    const { result } = await run({ pay: throwing(err), config: { ...config, rpcUrl } });
+    const { result } = await run({ pay: throwing(err), config: { ...config, network: { ...config.network, rpcUrl } } });
     expect(result).toMatchObject({ ok: false, error: "transport" });
     expect(JSON.stringify(result)).not.toContain("key-123");
   });
@@ -202,7 +210,7 @@ describe("pay", () => {
     for (let pad = 130; pad <= 200; pad++) {
       const { result } = await run({
         pay: throwing(make(`${"x".repeat(pad)} ${rpcUrl}`)),
-        config: { ...config, rpcUrl },
+        config: { ...config, network: { ...config.network, rpcUrl } },
       });
       expect(JSON.stringify(result)).not.toMatch(/key-|rpc\.exam/);
     }
@@ -215,13 +223,31 @@ describe("pay", () => {
     expect(pay).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["pubnet_locked", { allowPubnet: false, rpcUrl: "https://rpc.example.com" }],
-    ["rpc_required", { allowPubnet: true, rpcUrl: undefined }],
-  ])("refuses pubnet with %s before paying", async (code, over) => {
-    const pay = paying(() => settled());
-    const { result } = await run({ pay, config: { ...config, network: "stellar:pubnet", ...over } });
-    expect(result).toMatchObject({ ok: false, denial: { code } });
-    expect(pay).not.toHaveBeenCalled();
+  describe("on stellar:pubnet", () => {
+    const pubnet = resolveNetwork({ network: "stellar:pubnet", allowPubnet: true, rpcUrl: "https://rpc.example.com" }, {});
+
+    it("hands the resolved network and the flag to the client", async () => {
+      const pay = paying(() => settled());
+      await run({ pay, config: { ...config, network: pubnet, allowPubnet: true } });
+      expect(pay.mock.calls[0]![2]).toMatchObject({
+        network: "stellar:pubnet",
+        rpcUrl: "https://rpc.example.com",
+        usdc: pubnet.usdc,
+        allowPubnet: true,
+      });
+    });
+
+    it("the client's own gate refuses it without the flag, before any request", async () => {
+      vi.stubEnv("MOORING_ALLOW_PUBNET", "");
+      const fetch = vi.spyOn(globalThis, "fetch");
+      try {
+        const { result } = await run({ pay: clientPay, config: { ...config, network: pubnet, allowPubnet: false } });
+        expect(result).toMatchObject({ ok: false, denial: { code: "pubnet_locked", stage: "config" } });
+        expect(fetch).not.toHaveBeenCalled();
+      } finally {
+        fetch.mockRestore();
+        vi.unstubAllEnvs();
+      }
+    });
   });
 });
