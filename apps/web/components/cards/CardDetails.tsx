@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { ActivitySection } from "@/components/cards/ActivitySection";
 import { AgentSection } from "@/components/cards/AgentSection";
+import { AlertsSection } from "@/components/cards/AlertsSection";
 import { CancelModal } from "@/components/cards/CancelModal";
 import { DangerZone } from "@/components/cards/DangerZone";
 import { FundSheet } from "@/components/cards/FundSheet";
@@ -199,6 +200,7 @@ function CardDetailsInner({
             disabled={disabled}
           />
           <AgentSection info={info} onRotate={() => setPanel("signer")} disabled={disabled} />
+          <AlertsSection address={address} />
         </div>
       </div>
 

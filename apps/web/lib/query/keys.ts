@@ -37,4 +37,10 @@ export const keys = {
   activity: (address: string): QueryKey => ["card", address, "activity"],
   /** A card's indexed merchants with their verified labels. */
   indexedMerchants: (address: string): QueryKey => ["card", address, "indexed-merchants"],
+  /** The owner session and the owner-only alert data (`lib/query/alerts.ts`). */
+  alerts: {
+    session: ["alerts", "session"] as QueryKey,
+    settings: (card: string): QueryKey => ["alerts", "settings", card],
+    log: (card: string): QueryKey => ["alerts", "log", card],
+  },
 };

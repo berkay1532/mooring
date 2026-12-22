@@ -1,11 +1,14 @@
 "use client";
 
+import { explainDenial } from "@mooring-live/x402-client";
+
 import { useActivity } from "@/lib/query/hooks";
 import type { ActivityItem } from "@/lib/indexer/client";
 import { explorerTxUrl } from "@/lib/chain/rpc";
 import { shortAddress } from "@/lib/format/address";
 import { formatUsdc } from "@/lib/format/usdc";
 import { Button } from "@/components/ui/Button";
+import { Pill } from "@/components/ui/Pill";
 import { KV_CLASS, SECTION_HEAD_CLASS, SECTION_LABEL_CLASS, SMALL_BUTTON_CLASS, SURFACE_CLASS } from "@/components/cards/PolicySection";
 
 export interface ActivitySectionProps {
@@ -42,6 +45,27 @@ function who(item: ActivityItem): string {
   return item.counterparty ? shortAddress(item.counterparty) : "";
 }
 
+/** Refusals by the agent's own guard; the card never saw these. */
+const GUARD_REASONS: ReadonlySet<string> = new Set(["stopped", "daily_cap", "total_cap", "max_per_tx"]);
+
+/** The merchant of a refused payment: verified name, else the service host, else the payee. */
+function refusedBy(item: ActivityItem): string {
+  if (item.merchantName) return item.merchantName;
+  try {
+    return new URL(String(item.payload.url)).host;
+  } catch {
+    return who(item);
+  }
+}
+
+/** "<reason title> — <merchant>" for a `denied` row. */
+function refusal(item: ActivityItem): string {
+  const code = String(item.payload.reason ?? "unknown");
+  const title = GUARD_REASONS.has(code) ? "Stopped by the agent's local limits" : explainDenial({ code }).title;
+  const merchant = refusedBy(item);
+  return merchant ? `${title} — ${merchant}` : title;
+}
+
 /** One line per event, in the owner's words. */
 export function describeActivity(item: ActivityItem): string {
   const p = item.payload;
@@ -52,6 +76,8 @@ export function describeActivity(item: ActivityItem): string {
       return `Funded ${feedAmount(item.amount ?? "0")} USDC from ${who(item)}`;
     case "withdrawn":
       return `Withdrew ${feedAmount(String(p.amount ?? "0"))} USDC to ${shortAddress(String(p.to ?? ""))}`;
+    case "denied":
+      return `Refused: ${refusal(item)}`;
     case "created":
       return "Card created";
     case "merchant_added":
@@ -78,12 +104,13 @@ const TONE: Partial<Record<ActivityItem["kind"], string>> = {
   funded: "text-success-text",
   withdrawn: "text-text-hi",
   state_changed: "text-danger-text",
+  denied: "text-text-hi",
 };
 
 /**
  * The card's indexed history: payments (with the merchant's verified name),
- * funding, owner actions. Policy refusals never reach the chain, so they are
- * not here — the empty state says so.
+ * funding, owner actions. Refused payments never reach the chain; the ones the
+ * agent reported are returned only to the signed-in owner (the empty state says so).
  */
 export function ActivitySection({ address, useFeed = useActivity, nowMs }: ActivitySectionProps) {
   const feed = useFeed(address);
@@ -96,11 +123,22 @@ export function ActivitySection({ address, useFeed = useActivity, nowMs }: Activ
     <section className={SURFACE_CLASS} aria-label="Activity" data-testid="activity-section">
       <div className={SECTION_HEAD_CLASS}>
         <span className={SECTION_LABEL_CLASS}>Activity{stale ? " · catching up" : ""}</span>
-        {feed.hasNextPage ? (
-          <Button variant="ghost" className={SMALL_BUTTON_CLASS} onClick={() => void feed.fetchNextPage()} disabled={feed.isFetchingNextPage}>
-            {feed.isFetchingNextPage ? "Loading…" : "Load more"}
-          </Button>
-        ) : null}
+        <div className="flex items-center gap-3">
+          {!off ? (
+            <a
+              href={`/api/cards/${encodeURIComponent(address)}/activity.csv`}
+              download
+              className="rounded text-xs text-text-lo underline decoration-dotted transition hover:text-text-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
+            >
+              Export CSV
+            </a>
+          ) : null}
+          {feed.hasNextPage ? (
+            <Button variant="ghost" className={SMALL_BUTTON_CLASS} onClick={() => void feed.fetchNextPage()} disabled={feed.isFetchingNextPage}>
+              {feed.isFetchingNextPage ? "Loading…" : "Load more"}
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       {feed.isLoading ? <p className="py-3 text-sm text-text-lo">Loading activity…</p> : null}
@@ -115,7 +153,8 @@ export function ActivitySection({ address, useFeed = useActivity, nowMs }: Activ
       {off ? <p className="py-3 text-sm text-text-lo">Activity history is not available on this deployment.</p> : null}
       {!feed.isLoading && !feed.isError && !off && items.length === 0 ? (
         <p className="py-3 text-sm text-text-lo">
-          No activity yet. Policy refusals happen before a transaction exists, so they never appear here.
+          No activity yet. Policy refusals happen before a transaction exists; the ones your agent reports show here once you
+          sign in under Alerts.
         </p>
       ) : null}
 
@@ -123,7 +162,14 @@ export function ActivitySection({ address, useFeed = useActivity, nowMs }: Activ
         {items.map((item) => (
           <li key={item.id} className={KV_CLASS}>
             <div className="min-w-0">
-              <div className={`truncate text-sm ${TONE[item.kind] ?? "text-text-hi"}`}>{describeActivity(item)}</div>
+              {item.kind === "denied" ? (
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <Pill tone="refused">Refused</Pill>
+                  <span className={TONE.denied}>{refusal(item)}</span>
+                </div>
+              ) : (
+                <div className={`truncate text-sm ${TONE[item.kind] ?? "text-text-hi"}`}>{describeActivity(item)}</div>
+              )}
               <div className="text-xs text-text-lo">
                 <time dateTime={item.ts} title={new Date(item.ts).toLocaleString()}>
                   {relativeTime(item.ts, nowMs)}
@@ -138,6 +184,9 @@ export function ActivitySection({ address, useFeed = useActivity, nowMs }: Activ
                 ) : null}
               </div>
             </div>
+            {item.kind === "denied" && item.amount !== null ? (
+              <span className="shrink-0 font-mono text-xs text-text-lo">{feedAmount(item.amount)} USDC</span>
+            ) : null}
           </li>
         ))}
       </ol>

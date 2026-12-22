@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ActivitySection, describeActivity, feedAmount, relativeTime } from "@/components/cards/ActivitySection";
 import type { ActivityItem } from "@/lib/indexer/client";
@@ -39,6 +39,8 @@ function fakeFeed(over: Record<string, unknown> = {}): typeof useActivity {
 }
 
 describe("ActivitySection", () => {
+  afterEach(cleanup);
+
   it("feedAmount keeps sub-cent precision and at least two decimals", () => {
     expect(["10000", "10000000", "2500000", "20000000", "0", "123456789"].map(feedAmount)).toEqual(["0.001", "1.00", "0.25", "2.00", "0.00", "12.3456789"]);
   });
@@ -96,5 +98,51 @@ describe("ActivitySection", () => {
     expect(screen.getByText(/not available on this deployment/)).toBeInTheDocument();
     rerender(<ActivitySection address={CBI3} useFeed={fakeFeed({ data: { pages: [{ card: CBI3, items: [item({})], nextCursor: null, stale: true }] } })} />);
     expect(screen.getByText("Activity · catching up")).toBeInTheDocument();
+  });
+
+  const denied = (over: Partial<ActivityItem> = {}, reason = "over_budget") =>
+    item({
+      id: "denial:1",
+      kind: "denied",
+      ledger: null,
+      txHash: null,
+      amount: "2500000",
+      merchantName: null,
+      payload: { reason, url: "https://api.example.com/paid", agent: "G" },
+      ...over,
+    });
+
+  it("describes a refusal with its reason and the merchant's name or host", () => {
+    expect(describeActivity(denied())).toBe("Refused: The card's budget for this period is used up — api.example.com");
+    expect(describeActivity(denied({ merchantName: "Weather API" }, "not_allowlisted"))).toBe(
+      "Refused: The merchant is not on the card's allowlist — Weather API",
+    );
+    for (const code of ["stopped", "daily_cap", "total_cap", "max_per_tx"]) {
+      expect(describeActivity(denied({}, code))).toBe("Refused: Stopped by the agent's local limits — api.example.com");
+    }
+    expect(describeActivity(denied({ payload: { reason: "frozen" } }))).toBe("Refused: The card is frozen — GBSV…ELYP");
+  });
+
+  it("renders a refused row with a pill, the reason and the amount", () => {
+    render(
+      <ActivitySection
+        address={CBI3}
+        nowMs={NOW}
+        useFeed={fakeFeed({ data: { pages: [{ card: CBI3, items: [denied()], nextCursor: null, stale: false }] } })}
+      />,
+    );
+    const row = within(screen.getByRole("list", { name: "Activity items" })).getByRole("listitem");
+    expect(within(row).getByText("Refused")).toBeInTheDocument();
+    expect(row).toHaveTextContent("The card's budget for this period is used up — api.example.com");
+    expect(row).toHaveTextContent("0.25 USDC");
+  });
+
+  it("links the CSV export, except when the indexer is off", () => {
+    const { rerender } = render(<ActivitySection address={CBI3} useFeed={fakeFeed()} />);
+    const link = screen.getByRole("link", { name: "Export CSV" });
+    expect(link).toHaveAttribute("href", `/api/cards/${CBI3}/activity.csv`);
+    expect(link).toHaveAttribute("download");
+    rerender(<ActivitySection address={CBI3} useFeed={fakeFeed({ data: { pages: [null] } })} />);
+    expect(screen.queryByRole("link", { name: "Export CSV" })).not.toBeInTheDocument();
   });
 });

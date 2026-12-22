@@ -7,6 +7,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { CardCarousel } from "@/components/card/CardCarousel";
 import { CardList } from "@/components/card/CardList";
 import { AddCardModal } from "@/components/cards/AddCardModal";
+import { AlertsDeepLink } from "@/components/cards/AlertsDeepLink";
 import { CardDetails } from "@/components/cards/CardDetails";
 import { EmptyState } from "@/components/cards/EmptyState";
 import { FundDeepLink } from "@/components/cards/FundDeepLink";
@@ -61,6 +62,8 @@ function CardsScreen() {
   // Bumped by `?fund=1` (the new-card wizard lands here), which tells the
   // details panel below to open the Fund sheet for the selected card.
   const [fundSignal, setFundSignal] = useState(0);
+  // The card named by `?card=` (alert e-mails and webhooks), until the list has arrived.
+  const [linkedCard, setLinkedCard] = useState<string | null>(null);
 
   // Restore the owner's last selection before the card list arrives, so the
   // details panel doesn't flash the first card and then switch.
@@ -94,6 +97,13 @@ function CardsScreen() {
     },
     [owner],
   );
+
+  // Only a card this dashboard lists can be selected by a link.
+  useEffect(() => {
+    if (!linkedCard || addresses.length === 0) return;
+    if (addresses.includes(linkedCard)) select(linkedCard);
+    setLinkedCard(null);
+  }, [linkedCard, addresses, select]);
 
   const changeView = useCallback(
     (next: ViewMode) => {
@@ -224,6 +234,7 @@ function CardsScreen() {
             global stack, so they are still on screen here — no separate
             "Card created" notice. */}
         <FundDeepLink onFund={() => setFundSignal((n) => n + 1)} />
+        <AlertsDeepLink onCard={setLinkedCard} onConfirmed={() => notify("E-mail address confirmed for alerts")} />
       </Suspense>
       <AddCardModal open={adding} onClose={() => setAdding(false)} owner={owner ?? ""} onAdded={onAdded} />
     </main>

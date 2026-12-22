@@ -36,9 +36,9 @@ export interface MerchantsResponse {
 
 type Fetch = typeof globalThis.fetch;
 
-async function getJson<T>(url: string, fetchImpl: Fetch): Promise<T | null> {
+async function getJson<T>(url: string, fetchImpl: Fetch, init: RequestInit = {}): Promise<T | null> {
   try {
-    const res = await fetchImpl(url, { headers: { accept: "application/json" } });
+    const res = await fetchImpl(url, { ...init, headers: { accept: "application/json" } });
     if (!res.ok) return null;
     return (await res.json()) as T;
   } catch {
@@ -52,7 +52,8 @@ export function fetchIndexedCards(owner: string, fetchImpl: Fetch = fetch): Prom
 
 export function fetchActivity(card: string, cursor?: string | null, fetchImpl: Fetch = fetch): Promise<ActivityResponse | null> {
   const qs = new URLSearchParams({ limit: "25", ...(cursor ? { cursor } : {}) });
-  return getJson<ActivityResponse>(`/api/cards/${encodeURIComponent(card)}/activity?${qs}`, fetchImpl);
+  // The owner's session cookie travels, so the owner also gets the refused rows.
+  return getJson<ActivityResponse>(`/api/cards/${encodeURIComponent(card)}/activity?${qs}`, fetchImpl, { credentials: "same-origin" });
 }
 
 export function fetchIndexedMerchants(card: string, fetchImpl: Fetch = fetch): Promise<MerchantsResponse | null> {
