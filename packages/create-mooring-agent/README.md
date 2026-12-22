@@ -14,8 +14,18 @@ npx create-mooring-agent my-agent [--service https://api.mooring.live/quote] [--
 ```
 
 The default service is Mooring's hosted example seller (`https://api.mooring.live/quote`, 0.001 USDC
-over x402). `--network` accepts `stellar:testnet` only in this release. The target directory must
-be empty or missing.
+over x402). The target directory must be empty or missing.
+
+`--network` is `stellar:testnet` (default) or `stellar:pubnet`. Pubnet is behind a flag until the
+audit, in two places:
+
+| Variable | Where | Meaning |
+| --- | --- | --- |
+| `MOORING_ALLOW_PUBNET` | the shell that runs `create-mooring-agent`, and the agent's `.env` | `1` unlocks `stellar:pubnet` |
+| `MOORING_RPC_URL` | the agent's `.env` | Soroban RPC URL; optional on testnet, required on pubnet |
+
+There is no Mooring factory on pubnet yet, so cards cannot be created there. The hosted example
+seller charges on testnet; pass your own `--service` for pubnet.
 
 It writes `package.json`, `.env.example`, `.gitignore`, `README.md`, `tsconfig.json`, `src/agent.ts`
 (`npm run pay`), `src/status.ts` (`npm run status`) and `src/config.ts`.

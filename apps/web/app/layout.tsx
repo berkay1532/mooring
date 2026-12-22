@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Mono, Instrument_Serif, Manrope } from "next/font/google";
 import { GrainOverlay } from "@/components/layout/GrainOverlay";
+import { NetworkBanner } from "@/components/layout/NetworkBanner";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -39,6 +40,7 @@ export default function RootLayout({
     <html lang="en" className={`${instrumentSerif.variable} ${manrope.variable} ${plexMono.variable}`}>
       <body className="bg-bg-deep text-text-lo font-body antialiased">
         <GrainOverlay />
+        <NetworkBanner />
         <Providers>{children}</Providers>
       </body>
     </html>

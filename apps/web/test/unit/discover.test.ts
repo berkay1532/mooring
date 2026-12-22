@@ -49,6 +49,12 @@ describe("discoverCards", () => {
     expect(getLedgerEntries.mock.calls[0]).toHaveLength(4);
   });
 
+  it("finds nothing and probes nothing without a factory", async () => {
+    const getLedgerEntries = fakeRpc(new Set());
+    expect(await discoverCards(OWNER, { rpc: { getLedgerEntries }, factory: "", passphrase: PASS })).toEqual([]);
+    expect(getLedgerEntries).not.toHaveBeenCalled();
+  });
+
   it("never probes past `max`", async () => {
     // Every salt "exists" — without a `max` ceiling this would run forever.
     const getLedgerEntries = vi.fn(async (...keys: xdr.LedgerKey[]) => ({

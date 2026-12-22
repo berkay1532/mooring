@@ -32,18 +32,63 @@ function wasmHash(value: string): string {
 /** True outside a production build (`next dev`, vitest). */
 export const isDev = process.env.NODE_ENV !== "production";
 
+interface NetworkSettings {
+  network: StellarNetwork;
+  rpcUrl: string;
+  networkPassphrase: string;
+  /** Empty only on a pubnet build: Mooring's factory is not deployed there yet. */
+  factory: string;
+  usdc: string;
+  /** Why the build runs on testnet although its variables name another network. */
+  networkWarning?: string;
+}
+
+/**
+ * The public testnet deployment, as in `.env.example`. A build whose network
+ * is refused uses all of it, never a mix with the values set for the other
+ * network.
+ */
+const TESTNET: NetworkSettings = {
+  network: "stellar:testnet",
+  rpcUrl: "https://soroban-testnet.stellar.org",
+  networkPassphrase: "Test SDF Network ; September 2015",
+  factory: "CBMSK4OSNLBEXTJWNEWX422RPVDEUNFEWADTSPECGBI26ESDYW65AUSE",
+  usdc: "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+};
+
+function networkSettings(): NetworkSettings {
+  const network = required("NEXT_PUBLIC_STELLAR_NETWORK", process.env.NEXT_PUBLIC_STELLAR_NETWORK);
+  if (network !== "stellar:testnet" && network !== "stellar:pubnet") {
+    return {
+      ...TESTNET,
+      networkWarning:
+        "NEXT_PUBLIC_STELLAR_NETWORK must be stellar:testnet or stellar:pubnet; this build runs on Stellar testnet",
+    };
+  }
+  const pubnet = network === "stellar:pubnet";
+  if (pubnet && process.env.NEXT_PUBLIC_ALLOW_PUBNET !== "1") {
+    return {
+      ...TESTNET,
+      networkWarning:
+        "stellar:pubnet is locked until the audit (NEXT_PUBLIC_ALLOW_PUBNET=1 unlocks it); this build runs on Stellar testnet",
+    };
+  }
+  return {
+    network,
+    rpcUrl: required("NEXT_PUBLIC_RPC_URL", process.env.NEXT_PUBLIC_RPC_URL),
+    networkPassphrase: required(
+      "NEXT_PUBLIC_NETWORK_PASSPHRASE",
+      process.env.NEXT_PUBLIC_NETWORK_PASSPHRASE,
+    ),
+    factory: pubnet
+      ? (process.env.NEXT_PUBLIC_FACTORY_ADDRESS ?? "")
+      : required("NEXT_PUBLIC_FACTORY_ADDRESS", process.env.NEXT_PUBLIC_FACTORY_ADDRESS),
+    usdc: required("NEXT_PUBLIC_USDC_SAC", process.env.NEXT_PUBLIC_USDC_SAC),
+  };
+}
+
 export const config = {
-  network: required(
-    "NEXT_PUBLIC_STELLAR_NETWORK",
-    process.env.NEXT_PUBLIC_STELLAR_NETWORK,
-  ) as StellarNetwork,
-  rpcUrl: required("NEXT_PUBLIC_RPC_URL", process.env.NEXT_PUBLIC_RPC_URL),
-  networkPassphrase: required(
-    "NEXT_PUBLIC_NETWORK_PASSPHRASE",
-    process.env.NEXT_PUBLIC_NETWORK_PASSPHRASE,
-  ),
-  factory: required("NEXT_PUBLIC_FACTORY_ADDRESS", process.env.NEXT_PUBLIC_FACTORY_ADDRESS),
-  usdc: required("NEXT_PUBLIC_USDC_SAC", process.env.NEXT_PUBLIC_USDC_SAC),
+  ...networkSettings(),
   /**
    * The hex WASM hash of the Mooring card contract. A contract is treated as
    * a card (its `info()` trusted, owner actions offered) only when its

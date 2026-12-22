@@ -109,35 +109,43 @@ export function ConfirmStep({
         </p>
       </div>
 
-      <div className="mt-3.5 rounded-[14px] border border-text-hi/[0.07] bg-surface px-5 py-4.5">
-        <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-text-lo">Card address</span>
-        {address ? (
-          <p className="mt-2 break-all font-mono text-xs text-text-hi">{address}</p>
-        ) : (
-          <p className="mt-2 text-xs text-text-lo">
-            {addressError ? "Couldn't reach the network to work out the address." : "Working out the address…"}
-          </p>
-        )}
-        {addressError && onRetryAddress ? (
-          <Button variant="ghost" className="mt-2 px-3.5 py-1.5 text-xs" onClick={onRetryAddress}>
-            Retry
-          </Button>
-        ) : null}
-        <p className="mt-1.5 text-xs text-text-lo">
-          Known in advance: the factory derives it from your wallet and this card&apos;s index, so you can
-          check it before you sign.
-        </p>
-      </div>
+      {config.factory ? (
+        <>
+          <div className="mt-3.5 rounded-[14px] border border-text-hi/[0.07] bg-surface px-5 py-4.5">
+            <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-text-lo">Card address</span>
+            {address ? (
+              <p className="mt-2 break-all font-mono text-xs text-text-hi">{address}</p>
+            ) : (
+              <p className="mt-2 text-xs text-text-lo">
+                {addressError ? "Couldn't reach the network to work out the address." : "Working out the address…"}
+              </p>
+            )}
+            {addressError && onRetryAddress ? (
+              <Button variant="ghost" className="mt-2 px-3.5 py-1.5 text-xs" onClick={onRetryAddress}>
+                Retry
+              </Button>
+            ) : null}
+            <p className="mt-1.5 text-xs text-text-lo">
+              Known in advance: the factory derives it from your wallet and this card&apos;s index, so you can
+              check it before you sign.
+            </p>
+          </div>
 
-      <p className="mt-3.5 text-xs leading-relaxed text-text-lo">
-        The card is a Soroban account tied to your wallet; the USDC in it stays under your control and you can
-        withdraw it at any time. Creating it costs a one-time network fee — well under a cent on testnet.
-      </p>
-      <p className="mt-1.5 text-xs leading-relaxed text-text-lo">
-        {`What you will sign: one create_card call to the Mooring factory (${shortAddress(
-          config.factory,
-        )}) from your own account, carrying the policy and agent key above. Your wallet pays the network fee; no USDC moves in this transaction.`}
-      </p>
+          <p className="mt-3.5 text-xs leading-relaxed text-text-lo">
+            The card is a Soroban account tied to your wallet; the USDC in it stays under your control and you can
+            withdraw it at any time. Creating it costs a one-time network fee — well under a cent on testnet.
+          </p>
+          <p className="mt-1.5 text-xs leading-relaxed text-text-lo">
+            {`What you will sign: one create_card call to the Mooring factory (${shortAddress(
+              config.factory,
+            )}) from your own account, carrying the policy and agent key above. Your wallet pays the network fee; no USDC moves in this transaction.`}
+          </p>
+        </>
+      ) : (
+        <p role="note" className="mt-3.5 rounded-[14px] border border-amber/30 bg-amber/10 px-5 py-4 text-xs leading-relaxed text-text-hi">
+          Mooring&apos;s factory is not deployed on this network yet, so a card cannot be created here.
+        </p>
+      )}
       {count > 0 ? (
         <div className="mt-3.5">
           <p className="text-xs leading-relaxed text-text-lo">
@@ -176,7 +184,7 @@ export function ConfirmStep({
         <Button variant="ghost" onClick={onBack} disabled={creating || locked}>
           ← Back
         </Button>
-        <Button onClick={onCreate} loading={creating} disabled={!canCreate}>
+        <Button onClick={onCreate} loading={creating} disabled={!canCreate || !config.factory}>
           {creating ? opButtonLabel(tx.state, submitLabel) : submitLabel}
         </Button>
       </div>

@@ -136,9 +136,9 @@ A configuration error stops the server at start: one line on stderr, `mooring-mc
 | --- | --- |
 | `MOORING_CARD must be set to the card's contract address (C...)` | Set `MOORING_CARD` to the card's `C...` address. |
 | `MOORING_AGENT_SECRET is not a Stellar secret key (S...)` | Use the `S...` secret of the card's signer. |
-| `invalid_network: ...` | Set `MOORING_NETWORK` to `stellar:testnet` or `stellar:pubnet`. |
-| `pubnet_locked: stellar:pubnet needs MOORING_ALLOW_PUBNET=1` | Use testnet, or set `MOORING_ALLOW_PUBNET=1` together with `MOORING_RPC_URL`. |
-| `rpc_required: stellar:pubnet needs MOORING_RPC_URL` | Set your pubnet RPC URL. |
+| `invalid_network: the network must be stellar:testnet or stellar:pubnet` | Set `MOORING_NETWORK` to `stellar:testnet` or `stellar:pubnet`. |
+| `pubnet_locked: stellar:pubnet is behind a flag until the audit: ...` | Use testnet, or set `MOORING_ALLOW_PUBNET=1` together with `MOORING_RPC_URL`. |
+| `rpc_required: stellar:pubnet needs an RPC URL ...` | Set `MOORING_RPC_URL` to your pubnet RPC provider's URL. |
 | `MOORING_APP_URL must be an http(s) URL` | Fix or unset `MOORING_APP_URL`. |
 | `pay` returns `error: "config"` saying the secret is not set | Set `MOORING_AGENT_SECRET` and restart the server. |
 | `pay` refuses with `agent_unfunded` | The agent account pays the network fee for this payment. Fund it with XLM (testnet: `https://friendbot.stellar.org?addr=<G...>`). |

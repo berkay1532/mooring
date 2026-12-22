@@ -436,6 +436,22 @@ describe("new-card wizard · step 3 (confirm)", () => {
     await waitFor(() => expect(screen.getByText(expected())).toBeInTheDocument());
   });
 
+  it("disables creation with a note when the build has no factory", async () => {
+    const factory = config.factory;
+    (config as { factory: string }).factory = "";
+    try {
+      wizard();
+      fillPolicy();
+      fillAgent();
+      expect(screen.getByText(/factory is not deployed on this network yet/i)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /create with freighter/i })).toBeDisabled();
+      expect(screen.queryByText(/working out the address/i)).not.toBeInTheDocument();
+      expect(discoverCardsMock).not.toHaveBeenCalled();
+    } finally {
+      (config as { factory: string }).factory = factory;
+    }
+  });
+
   it("uses the first free salt from discovery", async () => {
     discoverCardsMock.mockResolvedValue([CARD, CARD]);
     wizard();
