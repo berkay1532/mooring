@@ -42,6 +42,8 @@ interface Server {
   put: (body: Record<string, unknown>) => Reply;
   test: Reply;
   log: Reply;
+  /** Status of `POST /api/auth/logout`. */
+  logoutStatus: number;
   calls: { method: string; path: string; body: unknown; headers: Record<string, string> }[];
 }
 let server: Server;
@@ -53,6 +55,7 @@ beforeEach(() => {
     put: (body) => ({ body: { ...EMPTY, ...body, confirmationSent: false } }),
     test: { body: { results: [{ channel: "webhook", status: "sent", detail: null }] } },
     log: { body: { entries: [] } },
+    logoutStatus: 200,
     calls: [],
   };
   nav.query = "";
@@ -69,6 +72,8 @@ beforeEach(() => {
     else if (path === "/api/auth/verify") {
       server.session = { body: { owner: OWNER } };
       reply = { body: { owner: OWNER } };
+    } else if (path === "/api/auth/logout" && server.logoutStatus !== 200) {
+      reply = { status: server.logoutStatus, body: { error: "request_failed" } };
     } else if (path === "/api/auth/logout") {
       server.session = { body: { owner: null } };
       reply = { body: { owner: null } };
@@ -86,13 +91,18 @@ afterEach(() => {
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const invalidate = vi.spyOn(client, "invalidateQueries");
-  const view = render(
+  const at = (address: string) => (
     <QueryClientProvider client={client}>
-      <AlertsSection address={CARD} />
-    </QueryClientProvider>,
+      <AlertsSection address={address} />
+    </QueryClientProvider>
   );
-  return { client, invalidate, ...view };
+  const view = render(at(CARD));
+  return { client, invalidate, ...view, selectCard: (address: string) => view.rerender(at(address)) };
 }
+
+/** What a screen reader is told: the text of every polite live region. */
+const announced = () =>
+  [...document.querySelectorAll('[aria-live="polite"]')].map((el) => el.textContent).filter(Boolean);
 
 const puts = () => server.calls.filter((c) => c.method === "PUT");
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -188,7 +198,7 @@ describe("AlertsSection", () => {
     mount();
     await screen.findByLabelText(label);
     save();
-    expect(await screen.findByText(copy)).toBeInTheDocument();
+    await waitFor(() => expect(announced()).toEqual([copy]));
     const input = screen.getByLabelText(label);
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(document.getElementById(input.getAttribute("aria-describedby")!.split(" ")[0]!)).toHaveTextContent(copy);
@@ -234,6 +244,25 @@ describe("AlertsSection", () => {
     mount();
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("button", { name: "Sign in to manage alerts" })).toBeInTheDocument();
+  });
+
+  it("reports a failed sign-out in the status line and stays signed in", async () => {
+    server.logoutStatus = 500;
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(announced()).toEqual(["Could not sign out. Try again."]));
+    expect(screen.getByLabelText("E-mail")).toBeInTheDocument();
+  });
+
+  it("forgets a failed sign-in when another card is selected", async () => {
+    server.session = { body: { owner: null } };
+    wallet.sign.mockRejectedValueOnce(new Error("rejected"));
+    const { selectCard } = mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in to manage alerts" }));
+    await waitFor(() => expect(announced()).toEqual([expect.stringContaining("Sign-in failed")]));
+    selectCard("CAXB2N4XYXXIUJNOCJVRAHVZJD262GSBIEJRHVW6BD3GY5LGPVDVD2D5");
+    expect(screen.getByRole("button", { name: "Sign in to manage alerts" })).toBeInTheDocument();
+    expect(announced()).toEqual([]);
   });
 
   it("says so when the session is not the card's owner", async () => {

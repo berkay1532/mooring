@@ -62,6 +62,11 @@ function testSummary(results: AlertTestResult[]): string {
  * no auth secret.
  */
 export function AlertsSection({ address }: { address: string }) {
+  // Keyed, so an error of one card's panel does not follow the owner to the next card.
+  return <AlertsPanel key={address} address={address} />;
+}
+
+function AlertsPanel({ address }: { address: string }) {
   const { address: wallet } = useWallet();
   const session = useOwnerSession();
   const signIn = useSignIn(address);
@@ -81,6 +86,11 @@ export function AlertsSection({ address }: { address: string }) {
           </Button>
         ) : null}
       </div>
+      {signedIn ? (
+        <p aria-live="polite" className="text-xs text-danger-text">
+          {signOut.isError ? "Could not sign out. Try again." : ""}
+        </p>
+      ) : null}
 
       {session.isError ? (
         <p className="py-3 text-sm text-text-lo">
@@ -90,7 +100,7 @@ export function AlertsSection({ address }: { address: string }) {
           </button>
         </p>
       ) : signedIn ? (
-        <SignedIn key={address} card={address} />
+        <SignedIn card={address} />
       ) : (
         <div className="py-3">
           <p className="mb-3 text-sm text-text-lo">
@@ -191,7 +201,9 @@ function AlertsForm({ card, saved }: { card: string; saved: AlertSettings }) {
         else setStatus("Saved");
       },
       onError: (error) => {
-        if (!FIELD_ERRORS[code(error)]) setStatus(code(error) === "rate_limited" ? "Too many requests — try again in a minute." : GENERIC);
+        // A field's own error text is not announced, so the status line repeats it.
+        const fallback = code(error) === "rate_limited" ? "Too many requests — try again in a minute." : GENERIC;
+        setStatus(FIELD_ERRORS[code(error)]?.copy ?? fallback);
       },
     });
   }
