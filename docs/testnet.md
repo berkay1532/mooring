@@ -742,7 +742,7 @@ The refusal (call 3), as returned to the agent:
 
 `explain_denial {code: "not_allowlisted"}` returns the title, cause, fix and `retry` for that code.
 `explain_denial {text: "payment rejected: invalid_exact_stellar_payload_fee_exceeds_maximum"}` returned
-`unknown` at the time of this run. PR F (#TBD) added the code `fee_ceiling` for that text (retry
+`unknown` at the time of this run. PR F (#35) added the code `fee_ceiling` for that text (retry
 `later`), with the cause and the way out.
 
 ### Alerts
@@ -838,7 +838,7 @@ the code rent. See also [`mainnet-runbook.md`](mainnet-runbook.md).
 
 The run also showed that refusals at the `simulate` stage were not classified by `pay()`: the RPC error
 is now only `HostError: Error(Auth, InvalidAction)` and the card's own error is in the diagnostic events.
-Since PR F (#TBD) `pay()` reads those events for x402 and MPP: such a refusal is a `CardPolicyDenied`
+Since PR F (#35) `pay()` reads those events for x402 and MPP: such a refusal is a `CardPolicyDenied`
 at stage `simulate`, with the merchant, the amount and a `denied` receipt.
 
 ### Owner-side pending

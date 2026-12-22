@@ -83,7 +83,7 @@ the pubnet preparation pull request.
 | D2(c) alerts + CSV export | #34 (merged 2026-12-22) | [`alerts.md`](alerts.md) | "Week 4": Alerts (local app, production indexer database) | [`03696f9d…7be7`](https://stellar.expert/explorer/testnet/tx/03696f9df6ce41de54e75e82c83befcd3aa1511d43b2d0172c59d207f7b77be7) (threshold alert) | Delivered (webhook, CSV); owner-side pending: Vercel env, Resend, `CRON_SECRET`, alert e-mail screenshot |
 | D3(a) MPP charge behind `pay()` | #30 | [`x402-integration.md`](x402-integration.md) | "Week 3": Settlements | [`16440133…cae4`](https://stellar.expert/explorer/testnet/tx/164401337afbf1d85558fef5230a2729f95e74be26675369861e9457ba8bcae4) | Delivered; owner-side pending: npm publish, upstream PR |
 | D3(b) guard parity | #30 | [`x402-integration.md`](x402-integration.md) | "Week 3": Guard rails, Receipt ledger | none (refused before signing) | Delivered |
-| D3(c) pubnet flag, preflight, runbook | PR F (#TBD) | [`mainnet-runbook.md`](mainnet-runbook.md) (draft) | "Week 4": Pubnet preflight, Finding | simulation only | Delivered in PR F (#TBD), with the `fee_ceiling` explanation, simulate-stage refusals read from the diagnostic events, and an activity feed and CSV that list each event once; no mainnet deployment (out of scope) |
+| D3(c) pubnet flag, preflight, runbook | PR F (#35) | [`mainnet-runbook.md`](mainnet-runbook.md) (draft) | "Week 4": Pubnet preflight, Finding | simulation only | Delivered in PR F (#35), with the `fee_ceiling` explanation, simulate-stage refusals read from the diagnostic events, and an activity feed and CSV that list each event once; no mainnet deployment (out of scope) |
 
 ### Owner-side pending
 
