@@ -227,7 +227,7 @@ describe("explainDenial fee_ceiling", () => {
         title: "The facilitator's fee ceiling was exceeded",
         retry: "later",
       });
-      expect(e.cause).toContain("30-day storage rent");
+      expect(e.cause).toContain("storage rent came due");
       expect(e.cause).toContain(detail);
       expect(e.fix).toContain("stellar contract extend");
       expect(e.fixUrl).toBeUndefined();

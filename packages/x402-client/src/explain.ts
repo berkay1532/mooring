@@ -162,9 +162,9 @@ const TABLE: Record<ExplanationCode, Entry> = {
     stage: "verify",
     title: "The facilitator's fee ceiling was exceeded",
     cause:
-      "The transaction needed more resource fee than the facilitator sponsors. Usually the card's 30-day storage " +
-      "rent came due: the card instance and the shared card code entry are extended on the first call after they " +
-      "drop below the threshold, and that extension is paid in the same transaction.",
+      "The transaction needed more resource fee than the facilitator sponsors. Usually storage rent came due: " +
+      "the card instance or the shared card code entry was archived or dropped below its TTL threshold, and the " +
+      "restore or the 30-day extension is paid in the same transaction.",
     fix:
       "Make one agent-paid (MPP) payment from the card or have the owner extend the card's TTL " +
       "(`stellar contract extend`), then retry.",
