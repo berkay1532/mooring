@@ -47,14 +47,15 @@ x402 services per request within limits the network enforces.
      funds) + create.
    - **Archival and restore.** Soroban archives ledger entries whose TTL runs out. Every
      owner entrypoint and `bump()` extend the card's instance *and* code TTL to ~30 days
-     (`Deployer::extend_ttl`); the payment path uses the cheaper
+     once an entry has less than about a day left (`Deployer::extend_ttl`; earlier calls extend nothing); the payment path uses the cheaper
      `Storage::instance().extend_ttl`, which the host also resolves to instance+code, because
      `__check_auth` runs under the facilitator's resource-fee ceiling. A card that goes
      untouched past its TTL is archived: the app detects this from the RPC
      `liveUntilLedgerSeq` on the card's instance/code entries (absent or already passed) and
-     shows an "archived" state. Recovery is a `RestoreFootprint` operation over the archived
-     entries followed by `bump()`; no funds are lost, and the card is usable again once
-     restored.
+     shows an "archived" state. Recovery is the next agent-paid or owner call, which restores the
+     archived entries automatically to the network's minimum TTL (≈7 days), or an explicit
+     `stellar contract restore`; a `bump()` right after a restore extends nothing until the
+     threshold is reached. No funds are lost, and the card is usable again once restored.
 2. **x402 server** (on `@x402/stellar`) — a 402-protected endpoint that verifies + settles agent
    payments pulled from the card.
 3. **Agent client** — detects the 402 challenge, checks card policy locally (budget / per-tx cap /

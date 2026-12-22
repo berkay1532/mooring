@@ -13,7 +13,12 @@
  * holder that kept the lock for more than 30 s and is taken over exactly
  * between those two steps of its release removes the new owner's lock, and two
  * processes can then be inside at once. The same holds for a taker stalled for
- * more than 30 s and its marker. Nothing here holds either for that long.
+ * more than 30 s and its marker, and for a holder past 30 s that releases
+ * between a taker's re-read and its rename (the new owner's lock is moved
+ * aside, a third process may acquire, and the put-back fails). Two contenders
+ * clearing the same crashed marker may also remove a fresh one. Nothing here
+ * holds a lock or a marker for that long. While a crashed taker's marker is
+ * still fresh (up to 30 s), every release waits its full 2 s budget.
  */
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";

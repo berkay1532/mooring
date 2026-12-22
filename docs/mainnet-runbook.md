@@ -193,7 +193,7 @@ either is charged to the transaction that causes it:
 - Extensions come about every 30 days, and they are not an effect of idle cards only: an earlier
   call extends nothing, so busy cards cross the threshold too.
 - A new or restored entry starts with the network's minimum TTL, not 30 days: 120 960 ledgers (≈7
-  days) on testnet on 2026-12-22. Unused until then, it is archived.
+  days) on testnet on 2026-12-22. Not called in its last day, it is archived, whatever happened before.
 
 An x402 payment cannot carry this rent, because the facilitator sponsors the fee and refuses it. An
 agent-paid MPP payment can. The owner can also extend both entries with `stellar contract extend`

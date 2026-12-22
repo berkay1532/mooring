@@ -133,7 +133,7 @@ One refusal by the facilitator has its own code in [`explainDenial`](#explaining
 
 | Code | Card error | Meaning |
 |---|---|---|
-| `fee_ceiling` | — | the transaction needs more resource fee than the facilitator sponsors (`…_fee_exceeds_maximum`), usually storage rent; retry `later`, after an agent-paid MPP payment or an owner `stellar contract extend` (see [Known limits](#known-limits)) |
+| `fee_ceiling` | — | the transaction needs more resource fee than the facilitator sponsors (`…_fee_exceeds_maximum`), usually storage rent; retry `later`, after an agent-paid MPP payment or an owner `stellar contract restore`/`extend` of both the card instance and the shared card code (see [Known limits](#known-limits)) |
 
 ### Allowing a merchant from a denial
 
@@ -590,7 +590,7 @@ not reported.
   addresses, but a Soroban `Address` does not exist for them: building the transfer throws
   `Unsupported address type`. A card pays `G…` and `C…` destinations only — which is also all the
   card's allowlist can hold.
-- **About every 30 days, one call cannot go over x402.** The card's instance and the card code each
+- **About every 30 days (and about 6 days after a restore), one call cannot go over x402.** The card's instance and the card code each
   have a TTL, and the code entry is shared by every card. A call extends an entry only when that entry
   has less than 17 280 ledgers (≈1 day) left, then to 518 400 (≈30 days), and the transfer that does
   it carries the rent. The first call from any card after the shared code crosses the threshold pays
@@ -599,8 +599,9 @@ not reported.
   sponsors x402 fees and refuses this one:
   `payment rejected: invalid_exact_stellar_payload_fee_exceeds_maximum`, which `explainDenial` reports
   as `fee_ceiling`. Nothing was submitted and the card was not debited; retrying over x402 fails the
-  same way. **Fix:** make one agent-paid MPP payment, or have the owner extend the card
-  (`stellar contract extend`), then retry. Whoever pays needs the XLM: ≈24.45 XLM of rent on testnet
+  same way. **Fix:** make one agent-paid MPP payment, or have the owner restore or extend both
+  the card instance (`stellar contract restore`/`extend --id C…`) and the shared card code
+  (`--wasm-hash`), then retry; `stellar ledger entry fetch` shows both TTLs. Whoever pays needs the XLM: ≈24.45 XLM of rent on testnet
   in tx `03696f9df6ce41de54e75e82c83befcd3aa1511d43b2d0172c59d207f7b77be7`, which restored both
   entries; it varies with entry size, ledgers and ledger prices. Check both TTLs with
   `stellar ledger entry fetch` ([commands](mainnet-runbook.md#9-monitoring)), and the fee with

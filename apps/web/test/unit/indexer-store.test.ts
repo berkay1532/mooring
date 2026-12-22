@@ -180,7 +180,7 @@ describe("indexer/store", () => {
 
     expect(await tryLock(db, 60_000)).toBe(true);
     expect(await tryLock(db, 60_000)).toBe(false);
-    expect(await tryLock(db, 0)).toBe(true); // stale immediately → stolen
+    expect(await tryLock(db, -1)).toBe(true); // stale immediately → stolen (−1 ms: strict `<` holds even on equal timestamps)
     await unlock(db);
     expect(await tryLock(db, 60_000)).toBe(true);
     await unlock(db);

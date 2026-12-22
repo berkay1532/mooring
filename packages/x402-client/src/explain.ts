@@ -166,8 +166,9 @@ const TABLE: Record<ExplanationCode, Entry> = {
       "the card instance or the shared card code entry was archived or dropped below its TTL threshold, and the " +
       "restore or the 30-day extension is paid in the same transaction.",
     fix:
-      "Make one agent-paid (MPP) payment from the card or have the owner extend the card's TTL " +
-      "(`stellar contract extend`), then retry.",
+      "Make one agent-paid (MPP) payment from the card, or have the owner restore (`stellar contract restore`) " +
+      "or extend (`stellar contract extend`) both the card instance (`--id`) and the shared card code " +
+      "(`--wasm-hash`), then retry. `stellar ledger entry fetch` shows both TTLs.",
     retry: "later",
   },
   unconfirmed: {

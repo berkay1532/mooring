@@ -97,7 +97,7 @@ Install this skill (the `skills` CLI needs Node 22.20 or newer):
 | `not_payable` | No x402 or MPP offer this card can pay | `later` |
 | `agent_unfunded` | The agent account needs XLM for the network fee | `after_owner_action` |
 | `sequence_conflict` | Another transaction used the agent key first | `now` |
-| `fee_ceiling` | The facilitator does not sponsor this much fee, usually storage rent; one MPP payment or an owner TTL extension clears it | `later` |
+| `fee_ceiling` | The facilitator does not sponsor this much fee, usually storage rent; one MPP payment, or an owner restore/extension of the card instance and the shared card code, clears it | `later` |
 | `unconfirmed` | Settlement state unknown; money may have moved | `never` |
 | `pubnet_locked` | Pubnet is not unlocked | `after_owner_action` |
 | `rpc_required` | Pubnet needs an RPC URL | `after_owner_action` |

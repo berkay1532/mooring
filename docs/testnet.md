@@ -830,7 +830,7 @@ Consequences:
    instance, drops below the threshold, and the first call after that pays the extension; a call made
    earlier extends nothing. An extension to 30 days covers more ledgers than this restore did and has
    not been measured.
-3. A new or restored entry starts with ≈7 days, so a card left unused for a week can be archived.
+3. A new or restored entry starts with ≈7 days, so a card not called in that window's last day can be archived (earlier calls extend nothing).
 
 Preflight shows the number before paying. Planned for v2, after the audit: keep the code entry alive
 from one operator-paid maintenance call and shorten the per-card extension, so that no payment carries

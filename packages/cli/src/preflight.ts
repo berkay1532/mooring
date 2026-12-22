@@ -107,7 +107,7 @@ const ERROR_MAX = 300;
 
 const UNSIGNED_NOTE =
   "unsigned simulation: no fee estimate — unsigned simulations include nonce rent and ask for about " +
-  "1 000 000 stroops; compare only the enforcing figure (run with --card)";
+  "1 000 000 stroops; compare only the enforcing figure (set AGENT_SECRET or --agent-secret-env)";
 const NO_CARD_WARNING = "--merchant and --amount do nothing without --card: no payment was checked";
 const KEY_NOT_SENT_NOTE = "custom facilitator: API key not sent";
 const PUBNET_NO_CARD_NOTE =
