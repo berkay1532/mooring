@@ -72,6 +72,19 @@ Local caps, in decimal USDC: `--daily-cap`, `--total-cap`, `--max-per-tx`. Prece
 then `MOORING_DAILY_CAP`, `MOORING_TOTAL_CAP`, `MOORING_MAX_PER_TX`. `--no-guard` pays without the
 guard (no caps, no stop switch); receipts are still recorded.
 
+## Guard and receipts commands
+
+State lives in `~/.mooring`; `MOORING_HOME` overrides it.
+
+- `mooring stop [--reason <text>] [--card C…]` stops every payment, or one card's, by writing the
+  `stop` file. `mooring resume [--card C…]` lifts it.
+- `mooring guard --card C… [--json]` prints today's and total spend, open reservations, caps and
+  the stop state.
+- `mooring receipts export --csv|--json [--since <iso>] [--card C…]` writes the ledger
+  (`~/.mooring/receipts.jsonl`) to stdout.
+- `mooring receipts verify [<file>]` checks every receipt's agent signature (default: the ledger);
+  it prints `verified <n> receipts`, or `bad signature: <id>` and exits 1.
+
 ## What a denial report contains
 
 When a payment is denied (by the card's policy or by a local guard cap or stop switch), its signed
@@ -85,16 +98,7 @@ receipt is sent to the Mooring app so the card owner can be alerted. The report 
 It never contains the request body or headers, or any secret key. Settled and failed payments are
 not reported. Turn it off with `mooring pay --no-report` or `MOORING_REPORT_DENIALS=0`.
 
-Guard and receipts commands (state lives in `~/.mooring`; `MOORING_HOME` overrides it):
-
-- `mooring stop [--reason <text>] [--card C…]` stops every payment, or one card's, by writing the
-  `stop` file. `mooring resume [--card C…]` lifts it.
-- `mooring guard --card C… [--json]` prints today's and total spend, open reservations, caps and
-  the stop state.
-- `mooring receipts export --csv|--json [--since <iso>] [--card C…]` writes the ledger
-  (`~/.mooring/receipts.jsonl`) to stdout.
-- `mooring receipts verify [<file>]` checks every receipt's agent signature (default: the ledger);
-  it prints `verified <n> receipts`, or `bad signature: <id>` and exits 1.
+## More
 
 Cards are managed by their owner in the web app at https://app.mooring.live (`mooring create` makes one from a script).
 Integration guide, error semantics and facilitator constraints:

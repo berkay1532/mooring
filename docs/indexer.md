@@ -64,8 +64,8 @@ backfill fills any label that is still `null`.
 
 All routes: `runtime = "nodejs"`, 120 requests/min per IP, `Cache-Control: private, max-age=5`,
 `503 { error: "no_database" }` when `DATABASE_URL` is unset (the app then uses the salt probe and
-local storage exactly as before). The denial and alert routes have their own limits and caching
-([alerts.md](alerts.md)).
+local storage exactly as before). The denial, alert and auth routes have their own limits (60, 60
+and 30 requests/min per IP) and are `no-store` ([alerts.md](alerts.md#route-limits)).
 
 | Route | Response |
 |---|---|

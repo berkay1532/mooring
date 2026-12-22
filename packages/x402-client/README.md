@@ -190,6 +190,9 @@ try {
   `$MOORING_HOME` when set (e.g. `onReceipt: (r) => appendReceipt(defaultStateDir(), r)`).
 - A payment whose outcome is `unconfirmed` **counts as spent** in the guard until you reconcile it.
 
+The main entry is browser-safe. The `@mooring-live/x402-client/node` subpath (`fileGuard`, the
+ledger, config loading) uses the filesystem and is **Node-only**.
+
 ### Denial reports
 
 `pay()` sends nothing to Mooring unless you pass `report`. With it, the signed receipt of each
@@ -214,9 +217,6 @@ receipt is sent to the Mooring app so the card owner can be alerted. The report 
 It never contains the request body or headers, or any secret key. Settled and failed payments are
 not reported. Leave `report` out, or pass `false`, to send nothing. The CLI, the agent kit and the MCP server
 turn it on unless `MOORING_REPORT_DENIALS=0`.
-
-The main entry is browser-safe. The `@mooring-live/x402-client/node` subpath (`fileGuard`, the
-ledger, config loading) uses the filesystem and is **Node-only**.
 
 ## Options
 
@@ -247,7 +247,7 @@ ledger, config loading) uses the filesystem and is **Node-only**.
 | `readCardInfo(rpcUrl, passphrase, card)`, `readMerchants(…)` | read-only card views (`info()`, `merchants()`); `CardInfo.label` is the owner-chosen display name |
 | `pay(url, init, opts)`, `PayOptions`, `PayResult` | one call for x402 and MPP charge sellers; adds `guard`, `usdc`, `onReceipt` to the client options |
 | `detectProtocol`, `selectChargeChallenge`, `chargeMethod` | read a `402` and pick the protocol / MPP charge challenge it offers |
-| `GuardDenied`, `MemoryGuard`, `parseGuardConfig`, `guardCapsFromEnv`, `formatUsdc` | the local guard: refusal error, in-memory implementation, config parsing, env caps, base units to decimal USDC |
+| `GuardDenied`, `GUARD_REASONS`, `isGuardReason`, `MemoryGuard`, `parseGuardConfig`, `guardCapsFromEnv`, `formatUsdc` | the local guard: refusal error, its reasons, in-memory implementation, config parsing, env caps, base units to decimal USDC |
 | `signReceipt`, `verifyReceipt`, `canonicalReceipt`, `receiptId` | agent-signed payment receipts |
 | `@mooring-live/x402-client/node`: `fileGuard`, `defaultStateDir`, `loadGuardConfig`, `appendReceipt`, `readReceipts`, `exportReceipts` | Node-only: file-backed guard and stop file, state directory, `mooring.guard.json` loading, the JSONL receipt ledger |
 | `CardExactStellarScheme` | the x402 `exact` scheme client whose payer is the card |

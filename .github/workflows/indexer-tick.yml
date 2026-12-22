@@ -10,6 +10,8 @@ on:
     - cron: "*/5 * * * *"
   workflow_dispatch:
 
+permissions: {}
+
 concurrency: indexer-tick
 
 jobs:
@@ -19,6 +21,6 @@ jobs:
     steps:
       - name: call the tick route
         run: >
-          curl --fail --silent --show-error
+          curl --fail --silent --show-error --max-time 150
           -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"
           "${{ vars.MOORING_APP_URL || 'https://app.mooring.live' }}/api/indexer/tick"

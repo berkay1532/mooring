@@ -4,8 +4,9 @@ The owner-facing application for Mooring cards: connect a Stellar wallet, create
 cards, watch each card's budget live, and run every owner operation on-chain. It lives in
 `apps/web` (`@mooring/web`) and talks to the card contract and the factory directly over
 Soroban RPC — the app holds no owner or agent keys. Its optional server side (the
-[indexer](#indexer-activity-feed-discovery-merchant-names) and [alerts](#alerts)) only reads the
-chain and sends notifications.
+[indexer](#indexer-activity-feed-discovery-merchant-names) and [alerts](#alerts)) never
+writes to the chain: it reads it, sends notifications, and stores what they need — indexed history,
+agents' denial reports, and the e-mail addresses, webhook URLs and webhook secrets of alert settings.
 
 Two keys, two roles:
 
@@ -171,10 +172,11 @@ npx vercel link                        # from the repo root; project name e.g. m
                                        # set Root Directory = apps/web when asked
                                        # (or later: Project Settings -> Build & Deployment)
 
-# the seven NEXT_PUBLIC_* values from apps/web/.env.example, for production and preview:
+# the eight NEXT_PUBLIC_* values from apps/web/.env.example, for production and preview
+# (NEXT_PUBLIC_APP_URL is empty there; use https://app.mooring.live):
 for v in NEXT_PUBLIC_STELLAR_NETWORK NEXT_PUBLIC_RPC_URL NEXT_PUBLIC_NETWORK_PASSPHRASE \
          NEXT_PUBLIC_FACTORY_ADDRESS NEXT_PUBLIC_USDC_SAC NEXT_PUBLIC_CARD_WASM_HASH \
-         NEXT_PUBLIC_DOCS_URL; do
+         NEXT_PUBLIC_DOCS_URL NEXT_PUBLIC_APP_URL; do
   npx vercel env add "$v" production
   npx vercel env add "$v" preview
 done
@@ -392,7 +394,7 @@ Since Instaward #2 week 2 the app reads an indexer that lives in the same Next.j
   payments (with the merchant's verified name), funding, withdrawals, freeze/unfreeze/cancel, merchant
   changes, policy/signer/label changes, with Stellar Expert links. Refusals never reach the chain;
   the ones agents report appear as "Refused" rows for the signed-in owner only (see [Alerts](#alerts)).
-  **Export CSV** in the section head downloads the history.
+  **Export CSV** in the section head downloads the history; the file holds the newest 5 000 rows.
 - **Merchant names.** After an add, the app posts the merchant's URL to
   `POST /api/cards/:card/merchants/:payTo/label`; the server re-resolves the 402 and stores the name
   only if the payee matches, so names are the same on every device and cannot be spoofed. The
@@ -410,8 +412,8 @@ The card screen has an Alerts panel below the agent section, hidden when the dep
   a challenge transaction with sequence number `0`, which can never be submitted to the network; it
   costs nothing and moves nothing. The session lasts 24 hours.
 - **Settings.** E-mail (confirmed by a mailed link), webhook URL (signed; the secret is shown once),
-  "payment above" and "balance below" amounts in USDC, and switches for refused payments and 80 % of
-  the period budget.
+  "Payment above (USDC)" and "Balance below (USDC)" amounts, and the switches "Refused payments" and
+  "80 % of period budget".
 - **Test and log.** **Send test** delivers to every usable channel; the panel lists the last five
   deliveries with their status.
 - **Activity feed.** Signed in as the owner, refused payments appear with their reason, merchant and

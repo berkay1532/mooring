@@ -8,10 +8,10 @@ A card owner can be told by e-mail or webhook when a card pays above a threshold
 
 | Kind | Fires when | One alert per (dedupe key) | Cap |
 |---|---|---|---|
-| `threshold` | an outgoing payment is at or above "payment above (USDC)"; withdrawals to the owner are ignored | transaction: `threshold:<tx hash>` | 20 per card per hour |
-| `low_balance` | after an outgoing transfer (a withdrawal counts), the balance is below "balance below (USDC)" | card and UTC day: `low_balance:<card>:<day>` | one per day, by the key |
+| `threshold` | an outgoing payment is at or above "Payment above (USDC)"; withdrawals to the owner are ignored | transaction: `threshold:<tx hash>` | 20 per card per hour |
+| `low_balance` | after an outgoing transfer (a withdrawal counts), the balance is below "Balance below (USDC)" | card and UTC day: `low_balance:<card>:<day>` | one per day, by the key |
 | `budget80` | after an outgoing transfer, at least 80 % of the period budget is spent ("80 % of period budget" on) | card and period: `budget80:<card>:<period start>` | one per period, by the key |
-| `denial` | a refused payment is reported ("refused payments" on) and its reason is not `unknown` | card, reason, merchant and UTC hour: `denial:<card>:<reason>:<payTo>:<hour>` | 10 per card per hour |
+| `denial` | a refused payment is reported ("Refused payments" on) and its reason is not `unknown` | card, reason, merchant and UTC hour: `denial:<card>:<reason>:<payTo>:<hour>` | 10 per card per hour |
 | `test` | the owner clicks "Send test" | each click: `test:<card>:<ms>` | 5 per card per 24 h |
 
 - The three payment kinds (`threshold`, `low_balance`, `budget80`) are evaluated when an indexer
@@ -24,8 +24,8 @@ A card owner can be told by e-mail or webhook when a card pays above a threshold
 
 ## Owner setup
 
-Alerts need a card the indexer knows. A card that is missing from your list can be registered with
-"Add existing card".
+A card that is missing from your list can be registered with "Add existing card". Saving alert
+settings for a card the indexer does not know yet registers it too, without importing its history.
 
 1. Open the card and choose **Sign in to manage alerts**. Your wallet signs a challenge: a
    transaction with your account as source, sequence number `0`, a five-minute time limit and one
@@ -36,7 +36,7 @@ Alerts need a card the indexer knows. A card that is missing from your list can 
    save. Saving replaces all settings; an empty field turns that rule or channel off.
 3. **Confirm the e-mail address.** A new address gets one confirmation mail with a link that is
    valid for 24 hours. Nothing is sent to the address until it is confirmed; until then the panel
-   shows "pending confirmation" with a resend button (at most 3 confirmation mails per address per
+   shows "Pending confirmation" with a "Resend" button (at most 3 confirmation mails per address per
    day). Changing the address requires a new confirmation.
 4. **Copy the webhook secret.** It is returned once: on the first save, and again only if a webhook
    URL is added to settings that had none. The secret itself does not change.
@@ -107,6 +107,17 @@ createServer(async (req, res) => {
 
 ## Operator setup
 
+**Operator setup order:**
+
+1. Merge the release to `main`.
+2. Apply the schema: `npm run db:migrate -w apps/web`.
+3. Set `MOORING_AUTH_SECRET`, `RESEND_API_KEY`, `ALERT_FROM_EMAIL` and `NEXT_PUBLIC_APP_URL` in
+   Vercel, then redeploy.
+4. Add the GitHub repository secret `CRON_SECRET` with the same value as in Vercel.
+5. Only then publish the 0.5.0 packages. Their CLI, and the kit and MCP server built on them, report
+   denials by default, and a report that arrives before the migration fails with a 500 because the
+   `denials` table does not exist.
+
 Alerts need the indexer (`DATABASE_URL`, see [indexer.md](indexer.md#configuration)). Apply the
 schema with `npm run db:migrate -w apps/web`; the statements are additive.
 
@@ -148,12 +159,13 @@ The CLI and the kit report to `https://app.mooring.live`; the MCP server honours
 
 The endpoint takes no account. It accepts a report only when the signature is valid, the receipt is
 for this card with status `denied`, its timestamp is within 10 minutes of the server's, the indexer
-knows the card, and the signing agent is the card's current signer (cached for 60 s).
+knows the card, and the signing agent is the card's current signer. The signer is cached for up to
+60 s; a rotation the indexer applies clears the entry on the server instance that applied it.
 
 | Answer | Meaning |
 |---|---|
 | `200 { "stored": true }` | stored; `false` means this receipt id was already stored |
-| `400 invalid_card` / `malformed` | not a card address, or not a denied receipt |
+| `400 invalid_card` / `malformed` | not a card address, or not a well-formed denied receipt (`payTo` and `asset` must be Stellar addresses) |
 | `403 bad_signature` / `wrong_card` / `not_signer` | the receipt is not acceptable for this card |
 | `404 unknown_card` | the indexer does not know the card |
 | `413 too_large` | body over 8 KiB |
@@ -162,6 +174,17 @@ knows the card, and the signing agent is the card's current signer (cached for 6
 | `503 no_database` / `chain_unavailable` | the indexer is off, or the signer could not be read |
 
 The client sends the report once, with a 3 s timeout, and ignores failures.
+
+## Route limits
+
+| Routes | Limit per IP | Caching |
+|---|---|---|
+| `/api/cards/:card/alerts`, `…/alerts/test`, `…/alerts/log`, `/api/alerts/confirm` | 60 requests per minute, shared | `no-store` |
+| `/api/auth/*` | 30 requests per minute, shared | `no-store` |
+| `POST /api/cards/:card/denials` | 60 requests per minute | `no-store` |
+
+Over the limit the answer is `429 rate_limited` with `Retry-After: 60`. Counters are kept per server
+instance.
 
 ## CSV export
 
@@ -180,6 +203,7 @@ The agent's own record of its attempts is exported separately with
 
 - **No retries.** A failed delivery stays `failed` in the log and is not sent again.
 - **Caps.** The hourly caps and daily limits above drop the excess; dropped alerts are not queued.
+  The activity feed keeps every reported refusal, but a capped alert writes no delivery-log row.
 - **Delivery budget.** One tick's batch of payment alerts stops starting new deliveries after 20 s;
   the rest are dropped and counted in the server log.
 - **Latency.** Refusal alerts are immediate. Payment alerts wait for the next tick: a page view, or
@@ -188,6 +212,8 @@ The agent's own record of its attempts is exported separately with
   `threshold` alerts are still sent.
 - **The confirmation link is a plain `GET`**, so a mail scanner that follows links confirms the
   address.
+- **The confirmation token travels in the query of that `GET`**, so it appears in access logs. It is
+  valid for 24 hours and can only confirm that one address for that one card.
 - **Sessions are stateless.** Logging out clears the browser's cookie; a copied cookie stays valid
   until it expires. The signature is checked against the account's master key only.
 
@@ -196,20 +222,32 @@ The agent's own record of its attempts is exported separately with
 Denial reports, alert settings and the delivery log are **owner-only**: they need a session for the
 card's owner. Anonymous readers of the activity feed and the CSV get on-chain data only, as before.
 The webhook secret is never returned by a read. E-mail failures are shown to the owner as an HTTP
-status or "send failed", without the provider's message.
+status, "timeout" or "send failed", without the provider's message.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|
 | The alerts panel is missing | `MOORING_AUTH_SECRET` is unset or shorter than 32 bytes. |
-| "pending confirmation" stays | Check the spam folder, that the Resend domain is verified and `RESEND_API_KEY` is set, then use resend (3 per address per day). |
-| `private_webhook` | The host is private **or cannot be resolved**. Use a publicly reachable `https://` URL. |
+| "Pending confirmation" stays | Check the spam folder, that the Resend domain is verified and `RESEND_API_KEY` is set, then use "Resend" (3 per address per day). |
+| "Webhook host is private or unreachable" (`private_webhook`) | The host is private, **cannot be resolved**, or its DNS lookup takes longer than 5 s. Use a publicly reachable `https://` URL. |
 | `invalid_webhook` | Not an `https://` URL, carries credentials, or is longer than 2 048 characters. |
+| `503 chain_unavailable` | The database or the Soroban RPC could not be read; the server log says which. |
 | `415 unsupported_media_type` | Send `Content-Type: application/json` (required on the settings `PUT`, the test, verify and logout requests, even without a body). |
 | "Send test" delivers nothing | No channel is usable: nothing saved, the address is unconfirmed, or there is no Resend key and no webhook. |
 | Alerts arrive late | The 5-minute schedule may lag, and read-time ticks fire only on page views. Check the `indexer-tick` workflow runs. |
-| No refusal alerts | The agent opted out, its key is not the card's current signer, its clock is off by more than 10 minutes, or the card is not indexed. |
+| No refusal alerts | See the list below. |
+
+A refusal alert can be missing because:
+
+- the "Refused payments" switch is off;
+- the agent opted out, or it calls the library's `pay()` without `report`;
+- the agent's key is not the card's current signer, its clock is off by more than 10 minutes, or the
+  card is not indexed;
+- the same card, reason and merchant already alerted in this UTC hour;
+- the cap of 10 refusal alerts per card per hour is reached;
+- many agents behind one egress IP share the limit of 60 reports per minute. The client ignores the
+  429, so the excess is lost silently.
 
 For local development, `MOORING_RESOLVER_ALLOW_LOCAL=1` also allows `http://` and private webhook
 hosts. Never set it on Vercel.
