@@ -1,6 +1,6 @@
 "use client";
 
-import { explainDenial } from "@mooring-live/x402-client";
+import { explainDenial, isGuardReason } from "@mooring-live/x402-client";
 
 import { useActivity } from "@/lib/query/hooks";
 import type { ActivityItem } from "@/lib/indexer/client";
@@ -45,9 +45,6 @@ function who(item: ActivityItem): string {
   return item.counterparty ? shortAddress(item.counterparty) : "";
 }
 
-/** Refusals by the agent's own guard; the card never saw these. */
-const GUARD_REASONS: ReadonlySet<string> = new Set(["stopped", "daily_cap", "total_cap", "max_per_tx"]);
-
 /** The merchant of a refused payment: verified name, else the service host, else the payee. */
 function refusedBy(item: ActivityItem): string {
   if (item.merchantName) return item.merchantName;
@@ -61,7 +58,7 @@ function refusedBy(item: ActivityItem): string {
 /** "<reason title> — <merchant>" for a `denied` row. */
 function refusal(item: ActivityItem): string {
   const code = String(item.payload.reason ?? "unknown");
-  const title = GUARD_REASONS.has(code) ? "Stopped by the agent's local limits" : explainDenial({ code }).title;
+  const title = isGuardReason(code) ? "Stopped by the agent's local limits" : explainDenial({ code }).title;
   const merchant = refusedBy(item);
   return merchant ? `${title} — ${merchant}` : title;
 }

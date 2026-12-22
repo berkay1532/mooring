@@ -111,6 +111,7 @@ describe("alerts/denials handler", () => {
     expect(await send(receipt({}, seed2))).toMatchObject({ status: 403, body: { error: "not_signer" } });
     expect(await send({ ...receipt(), amount: "1" })).toMatchObject({ status: 403, body: { error: "bad_signature" } });
     expect(await send(receipt({ card: OTHER_CARD }))).toMatchObject({ status: 403, body: { error: "wrong_card" } });
+    expect(deferred).toHaveLength(0);
   });
 
   it("400 for anything that is not a denied v1 receipt", async () => {
@@ -126,6 +127,17 @@ describe("alerts/denials handler", () => {
     expect(await send(receipt({ reason: "a\u0000b" }))).toMatchObject(malformed);
     expect(await send(receipt({ url: `https://seller.example/${"x".repeat(3000)}` }))).toMatchObject(malformed);
     expect(await send({ ...receipt(), payTo: undefined })).toMatchObject(malformed);
+  });
+
+  it("400 for a payTo or asset that is not a Stellar address, and stores nothing", async () => {
+    const before = await listDenials(db, CARD, { limit: 100 });
+    const badChecksum = `${PAY_TO.slice(0, -1)}A`;
+    for (const over of [{ payTo: "not-an-address" }, { payTo: badChecksum }, { asset: "USDC" }, { asset: PAY_TO }]) {
+      expect(await send(receipt(over))).toMatchObject({ status: 400, body: { error: "malformed" } });
+    }
+    expect(deferred).toHaveLength(0);
+    expect(await listDenials(db, CARD, { limit: 100 })).toEqual(before);
+    expect(await send(receipt({ payTo: OTHER_CARD }))).toMatchObject({ status: 200, body: { stored: true } });
   });
 
   it("413 for a body over 8 KB, by content-length or by the bytes actually read", async () => {

@@ -83,9 +83,11 @@ function parseReceipt(body: unknown): Receipt | null {
     text(r.card, 69) &&
     text(r.agent, 69) &&
     text(r.payTo, 69) &&
+    (StrKey.isValidEd25519PublicKey(r.payTo) || StrKey.isValidContract(r.payTo)) &&
     text(r.amount, 30) &&
     /^\d+$/.test(r.amount) &&
     text(r.asset, 69) &&
+    StrKey.isValidContract(r.asset) &&
     text(r.network, 32) &&
     (r.url === undefined || text(r.url, 2048)) &&
     (r.reason === undefined || text(r.reason, 512)) &&

@@ -4,6 +4,7 @@ import { after } from "next/server";
 
 import { createDenialsHandler, type DenialsHandlerDeps } from "../alerts/denials";
 import { DELIVERY_BUDGET_MS, runDenialAlert, runPaymentAlerts, type AlertDeps } from "../alerts/run";
+import { createSignerCache } from "../alerts/signer-cache";
 import { createGuardedFetch } from "../alerts/webhook";
 import { requireOwner } from "../auth/session";
 import { config } from "../config";
@@ -16,7 +17,7 @@ import { readContractWasmHash } from "../chain/verify";
 import { readInfo } from "../chain/card";
 import { getRpcServer } from "../chain/rpc";
 import { getSql } from "./db";
-import { createIndexerHandlers, type IndexerHandlers } from "./handlers";
+import { createIndexerHandlers, type IndexerHandlerDeps, type IndexerHandlers } from "./handlers";
 import { jsonRpc } from "./rpc";
 
 let memo: IndexerHandlers | null = null;
@@ -47,6 +48,19 @@ function alertDeps(): AlertDeps {
 
 const readLabel = async (card: string) => (await readInfo(card)).label || null;
 
+/** Owner and label are read only from a contract that runs the Mooring card code. */
+export const readCard: IndexerHandlerDeps["readCard"] = async (card) => {
+  const wasmHash = await readContractWasmHash(getRpcServer(), card);
+  if (wasmHash !== config.cardWasmHash) return { wasmHash: wasmHash ?? "", owner: null };
+  const info = await readInfo(card);
+  return { wasmHash, owner: info.owner, label: info.label || null };
+};
+
+/** Per server instance: another instance sees a rotation when its entry expires. */
+const signers = createSignerCache({
+  read: async (card) => StrKey.encodeEd25519PublicKey((await readInfo(card)).signer),
+});
+
 export function indexerHandlers(): IndexerHandlers {
   if (memo) return memo;
   memo = createIndexerHandlers({
@@ -59,6 +73,7 @@ export function indexerHandlers(): IndexerHandlers {
       usdc: config.usdc,
       readLabel,
       onPayments: (payments) => runPaymentAlerts(alertDeps(), payments, Date.now() + DELIVERY_BUDGET_MS),
+      onSignerChanged: signers.invalidate,
       log: logWarn,
     },
     limiter: createRateLimiter({ limit: 120, windowMs: 60_000 }),
@@ -73,12 +88,7 @@ export function indexerHandlers(): IndexerHandlers {
         dispatcherFor: pinnedDispatcher,
         closeDispatcher: closePinned,
       }),
-    readCard: async (card) => {
-      const wasmHash = await readContractWasmHash(getRpcServer(), card);
-      if (wasmHash !== config.cardWasmHash) return { wasmHash: wasmHash ?? "", owner: null };
-      const info = await readInfo(card);
-      return { wasmHash, owner: info.owner, label: info.label || null };
-    },
+    readCard,
     cardWasmHash: config.cardWasmHash,
     network: config.network,
     backfill: {
@@ -96,25 +106,12 @@ export function indexerHandlers(): IndexerHandlers {
   return memo;
 }
 
-const SIGNER_TTL_MS = 60_000;
-const signers = new Map<string, { signer: string; until: number }>();
-
-/** The card's current agent signer, cached for a minute so reports do not each cost an RPC read. */
-async function readSigner(card: string): Promise<string> {
-  const hit = signers.get(card);
-  if (hit && hit.until > Date.now()) return hit.signer;
-  const signer = StrKey.encodeEd25519PublicKey((await readInfo(card)).signer);
-  if (signers.size >= 10_000) signers.clear();
-  signers.set(card, { signer, until: Date.now() + SIGNER_TTL_MS });
-  return signer;
-}
-
 let denials: ReturnType<typeof createDenialsHandler> | null = null;
 
 export function denialsHandler(defer: DenialsHandlerDeps["defer"]): ReturnType<typeof createDenialsHandler> {
   denials ??= createDenialsHandler({
     sql: getSql,
-    readSigner,
+    readSigner: signers.get,
     limiter: createRateLimiter({ limit: 60, windowMs: 60_000 }),
     defer,
     onStored: (denial) => runDenialAlert(alertDeps(), denial),

@@ -132,7 +132,8 @@ export async function fillLabel(sql: SqlClient, card: string, readLabel: ReadLab
  * configured factory); card kinds and transfers are stored only for known cards —
  * `known` is updated in place as cards appear, so a card created and funded in the
  * same page is handled. `written` counts the rows actually inserted and `payments`
- * lists the inserted payment rows; re-applied events appear in neither.
+ * lists the inserted payment rows; re-applied events appear in neither. `signerChanged`
+ * lists the cards with a `signer_changed` event, re-applied or not.
  */
 export async function applyEvents(
   sql: SqlClient,
@@ -140,8 +141,9 @@ export async function applyEvents(
   known: Set<string>,
   factory: string,
   opts: { readLabel?: ReadLabel } = {},
-): Promise<{ written: number; payments: NewPayment[] }> {
+): Promise<{ written: number; payments: NewPayment[]; signerChanged: string[] }> {
   let written = 0;
+  const signerChanged = new Set<string>();
   const payments: NewPayment[] = [];
   for (const e of events) {
     if (e.kind === "created") {
@@ -213,9 +215,10 @@ export async function applyEvents(
     if (e.kind === "label_changed") {
       await sql.query("update cards set label = $2 where card = $1", [e.contract, String(e.payload.label)]);
     }
+    if (e.kind === "signer_changed") signerChanged.add(e.contract);
     written += ins.length;
   }
-  return { written, payments };
+  return { written, payments, signerChanged: [...signerChanged] };
 }
 
 /** Fills in tx hashes for stellar.expert rows once Horizon resolved them. */

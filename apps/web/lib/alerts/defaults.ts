@@ -1,9 +1,8 @@
 /** Production wiring for the alert settings handlers — kept out of the route files so they stay one-liners. */
 import { requireOwner } from "../auth/session";
-import { readInfo } from "../chain/card";
+import { config } from "../config";
 import { getSql } from "../indexer/db";
-import { alertSendDeps, lookupAll } from "../indexer/defaults";
-import { getCard } from "../indexer/store";
+import { alertSendDeps, lookupAll, readCard } from "../indexer/defaults";
 import { assertHostAllowed } from "../merchants/guard";
 import { createRateLimiter } from "../merchants/ratelimit";
 import { createAlertSettingsHandlers, type AlertSettingsHandlers } from "./settings";
@@ -18,7 +17,10 @@ export function alertSettingsHandlers(): AlertSettingsHandlers {
     sql: getSql,
     secret: () => process.env.MOORING_AUTH_SECRET,
     sessionOwner: (req) => requireOwner(req, process.env.MOORING_AUTH_SECRET, Math.floor(Date.now() / 1000))?.owner ?? null,
-    cardOwner: async (card) => (await getCard(getSql(), card))?.owner ?? (await readInfo(card)).owner,
+    readCard: async (card) => {
+      const { wasmHash, owner, label } = await readCard(card);
+      return wasmHash === config.cardWasmHash && owner ? { owner, label: label ?? null } : null;
+    },
     send: { email, webhook: webhookFetch ?? email },
     resendApiKey,
     from,

@@ -20,6 +20,8 @@ export interface TickDeps {
    * released. Awaited; a throw is logged and never fails the tick.
    */
   onPayments?: (payments: NewPayment[]) => Promise<void>;
+  /** Called for each card whose agent signer an applied event changed. */
+  onSignerChanged?: (card: string) => void;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -138,6 +140,7 @@ export async function tick(deps: TickDeps, opts: TickOptions = {}): Promise<Tick
       result.events += events.length;
       const applied = await applyEvents(deps.sql, events, known, deps.factory, { readLabel: deps.readLabel });
       result.written += applied.written;
+      for (const card of applied.signerChanged) deps.onSignerChanged?.(card);
       result.lastLedger = end - 1;
       await setCursor(deps.sql, { cursor: page.cursor ?? null, lastLedger: end - 1 });
       for (const p of applied.payments) payments.push(p);

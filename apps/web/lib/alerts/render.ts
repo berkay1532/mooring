@@ -1,5 +1,5 @@
 /** One alert as an e-mail (subject, text, minimal HTML) and as a webhook body. */
-import { explainDenial } from "@mooring-live/x402-client";
+import { explainDenial, isGuardReason } from "@mooring-live/x402-client";
 
 import type { AlertEvent } from "./evaluate";
 
@@ -10,11 +10,8 @@ export interface RenderedAlert {
   webhookBody: object;
 }
 
-/** Refusals by the agent's own guard, not by the card. */
-const GUARD_REASONS = new Set(["stopped", "daily_cap", "total_cap", "max_per_tx"]);
-
 function denialTitle(reason: string): string {
-  if (GUARD_REASONS.has(reason)) return "Stopped by the agent's local limits";
+  if (isGuardReason(reason)) return "Stopped by the agent's local limits";
   const known = explainDenial({ code: reason });
   return known.code === "unknown" ? "A payment was refused" : known.title;
 }
@@ -24,7 +21,7 @@ const oneLine = (s: string): string => s.replace(/\p{Cc}+/gu, " ");
 
 /** A known code reads as its title; anything else is shown as a short code. */
 function denialReason(reason: string): string {
-  if (GUARD_REASONS.has(reason) || explainDenial({ code: reason }).code !== "unknown") return denialTitle(reason);
+  if (isGuardReason(reason) || explainDenial({ code: reason }).code !== "unknown") return denialTitle(reason);
   return `unknown reason (${oneLine(reason).slice(0, 64)})`;
 }
 

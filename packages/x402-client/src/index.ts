@@ -4,11 +4,13 @@ export {
   CARD_ERRORS,
   CardPolicyDenied,
   DEFAULT_APP_URL,
+  GUARD_REASONS,
   GuardDenied,
   PaymentError,
   allowMerchantUrl,
   cardDenialFromEvents,
   classifyContractError,
+  isGuardReason,
 } from "./denial.js";
 export type { DeniedMerchant, DenialReason, DenialStage, GuardReason } from "./denial.js";
 export { explainDenial } from "./explain.js";

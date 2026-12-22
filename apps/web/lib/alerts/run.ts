@@ -51,7 +51,8 @@ async function capped(deps: AlertDeps, event: AlertEvent): Promise<boolean> {
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+/** Rejects with `timeout` when `promise` takes longer than `ms`. */
+export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error("timeout")), ms);

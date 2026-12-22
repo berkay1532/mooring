@@ -1,16 +1,18 @@
 // @vitest-environment node
 import { createHmac } from "node:crypto";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createAlertSettingsHandlers, type AlertSettingsHandlerDeps } from "../../lib/alerts/settings";
 import { getAlertSettings, listAlertLog } from "../../lib/alerts/store";
-import { insertCard } from "../../lib/indexer/store";
+import { getCard, insertCard } from "../../lib/indexer/store";
 import { assertHostAllowed } from "../../lib/merchants/guard";
 import { testDb } from "../helpers/pglite";
 
 const CARD = "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526";
 const CARD2 = "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ";
+/** On chain, but not in `cards`. */
+const UNINDEXED = "CBI3L3KLF63F2I72ZGHVC766JZCDPBCTLQVLP7X36G5MB3DVD62CV7RY";
 const OWNER = "GOWNER";
 const SECRET = "s".repeat(32);
 const APP = "https://app.mooring.live";
@@ -43,7 +45,7 @@ const make = (over: Partial<AlertSettingsHandlerDeps> = {}) => {
     enabled: () => true,
     secret: () => SECRET,
     sessionOwner: (req) => req.headers.get("x-test-owner"),
-    cardOwner: async (card) => (card === CARD || card === CARD2 ? OWNER : null),
+    readCard: async (card) => (card === UNINDEXED ? { owner: OWNER, label: "Research" } : null),
     send: { email: recorder(() => mails), webhook: recorder(() => hooks) },
     resendApiKey: KEY,
     from: "Mooring <alerts@mooring.live>",
@@ -125,13 +127,33 @@ describe("alert settings access", () => {
 
   it("rejects a bad or unknown card and reports an unreadable chain", async () => {
     await expectAll(routes(make(), {}, "nope"), 400, "invalid_card");
-    await expectAll(routes(make({ cardOwner: async () => null })), 404, "unknown_card");
-    const down = make({
-      cardOwner: async () => {
-        throw new Error("rpc down");
-      },
-    });
-    await expectAll(routes(down), 503, "chain_unavailable");
+    await expectAll(routes(make({ readCard: async () => null }), {}, UNINDEXED), 404, "unknown_card");
+  });
+
+  it("answers chain_unavailable and logs whether the database or the chain read failed", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const down = make({
+        readCard: async () => {
+          throw new Error("rpc down");
+        },
+      });
+      await expectAll(routes(down, {}, UNINDEXED), 503, "chain_unavailable");
+      expect(error).toHaveBeenCalledTimes(4);
+      expect(error).toHaveBeenCalledWith("alerts: chain read failed", { card: UNINDEXED, error: "rpc down" });
+      error.mockClear();
+      const noDb = make({
+        sql: () => ({
+          query: async () => {
+            throw new Error("db down");
+          },
+        }),
+      });
+      await expectAll([noDb.get(req("GET"), ctx())], 503, "chain_unavailable");
+      expect(error.mock.calls).toEqual([["alerts: database read failed", { card: CARD, error: "db down" }]]);
+    } finally {
+      error.mockRestore();
+    }
   });
 
   it("rate limits per client", async () => {
@@ -199,6 +221,26 @@ describe("put and get", () => {
   it("allows http and private hosts only with allowLocal", async () => {
     const h = make({ allowLocal: true });
     for (const url of ["http://10.0.0.1/x", "http://localhost/x"]) expect((await put(h, { webhookUrl: url })).webhookUrl).toBe(url);
+  });
+
+  it("reports a webhook host whose lookup hangs as private_webhook", async () => {
+    const h = make({ timeoutMs: 20, isPrivateHost: () => new Promise<boolean>(() => {}) });
+    const res = await h.put(req("PUT", body({ webhookUrl: HOOK })), ctx());
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "private_webhook" });
+    expect(await getAlertSettings(sql, CARD)).toBeNull();
+  });
+
+  it("indexes a card on the first save when the database does not know it yet", async () => {
+    const h = make();
+    expect((await h.get(req("GET"), ctx(UNINDEXED))).status).toBe(200);
+    expect((await h.put(req("PUT", body({ thresholdUsdc: "x" })), ctx(UNINDEXED))).status).toBe(400);
+    expect((await h.put(req("PUT", body(), { owner: "GOTHER" }), ctx(UNINDEXED))).status).toBe(403);
+    expect(await getCard(sql, UNINDEXED)).toBeNull();
+
+    expect(await put(h, { thresholdUsdc: "5" }, UNINDEXED)).toMatchObject({ card: UNINDEXED, thresholdUsdc: "5" });
+    expect(await getCard(sql, UNINDEXED)).toMatchObject({ owner: OWNER, label: "Research", tracked_by: "manual", backfilled_at: null });
+    expect((await getAlertSettings(sql, UNINDEXED))!.owner).toBe(OWNER);
   });
 
   it("stores amounts as base units and returns decimal strings", async () => {
@@ -339,6 +381,16 @@ describe("test alert and log", () => {
     expect(res.status).toBe(429);
     expect(await res.json()).toEqual({ error: "rate_limited" });
     expect(hooks).toHaveLength(5);
+  });
+
+  it("keeps the timeout wording of a failed mail", async () => {
+    const timeout = async () => {
+      throw new DOMException("The operation timed out", "TimeoutError");
+    };
+    const h = make({ send: { email: timeout as typeof globalThis.fetch, webhook: recorder(() => hooks) } });
+    await put(h, { email: MAIL });
+    const { entries } = (await (await h.log(req("GET"), ctx())).json()) as { entries: unknown[] };
+    expect(entries).toEqual([expect.objectContaining({ kind: "confirm", status: "failed", detail: "timeout" })]);
   });
 
   it("returns the last 20 rows, without the mail provider's error text", async () => {

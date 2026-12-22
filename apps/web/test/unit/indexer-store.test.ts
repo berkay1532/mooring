@@ -80,7 +80,7 @@ describe("indexer/store", () => {
       return "inference-agent";
     };
     const known = await knownCards(db);
-    expect(await applyEvents(db, [created], known, FACTORY, { readLabel: flaky })).toEqual({ written: 1, payments: [] });
+    expect(await applyEvents(db, [created], known, FACTORY, { readLabel: flaky })).toEqual({ written: 1, payments: [], signerChanged: [] });
     expect(known.has(NEW)).toBe(true);
     expect(reads).toEqual([NEW]);
     let row = await db.query<{ label: string | null }>("select label from cards where card = $1", [NEW]);
@@ -101,7 +101,7 @@ describe("indexer/store", () => {
       { ...events[3], eventId: "x2", contract: "CSOMEONEELSE" },
       { ...events[2], eventId: "x3", payload: { from: "GA", to: "GB", amount: "1" } },
     ];
-    expect(await applyEvents(db, foreign, known, FACTORY)).toEqual({ written: 0, payments: [] });
+    expect(await applyEvents(db, foreign, known, FACTORY)).toEqual({ written: 0, payments: [], signerChanged: [] });
   });
 
   it("activity is newest first, hides the withdraw's own transfer leg, pages by cursor", async () => {

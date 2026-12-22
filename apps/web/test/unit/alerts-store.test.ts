@@ -186,7 +186,7 @@ describe("alerts/store", () => {
       ["e2:out", CARD, "out"],
       ["e2:in", OTHER, "in"],
     ]);
-    expect(await applyEvents(db, events, new Set([CARD, OTHER]), "CFACTORY")).toEqual({ written: 0, payments: [] });
+    expect(await applyEvents(db, events, new Set([CARD, OTHER]), "CFACTORY")).toEqual({ written: 0, payments: [], signerChanged: [] });
   });
 
   describe("listActivity with includeDenials", () => {

@@ -12,10 +12,10 @@ import { isJsonRequest } from "../auth/handlers";
 import { usableSecret } from "../auth/session";
 import { parseUsdc } from "../format/usdc";
 import { hasDatabase, type SqlClient } from "../indexer/db";
-import { getCard } from "../indexer/store";
+import { getCard, insertCard } from "../indexer/store";
 import type { AlertSettings } from "../indexer/types";
 import { sendEmail } from "./email";
-import { deliverAlert } from "./run";
+import { deliverAlert, withTimeout } from "./run";
 import {
   countAlertsSince,
   countConfirmationsSince,
@@ -36,6 +36,12 @@ const LOG_ROWS = 20;
 const MAX_AMOUNT = 10n ** 19n;
 const EMAIL_RE = /^[^\s@<>()[\]\\,;:"|]+@[^\s@<>()[\]\\,;:"|]+\.[^\s@<>()[\]\\,;:"|.]{2,}$/;
 
+/** Owner and label of a card as the chain has them. */
+export interface ChainCard {
+  owner: string;
+  label: string | null;
+}
+
 export interface AlertSettingsHandlerDeps {
   /** Resolved lazily so a missing DATABASE_URL yields 503, not a crash at import. */
   sql: () => SqlClient;
@@ -43,8 +49,8 @@ export interface AlertSettingsHandlerDeps {
   secret: () => string | undefined;
   /** The signed-in owner of a request (session cookie), or null. */
   sessionOwner: (req: Request) => string | null;
-  /** The card's owner (indexed row, else the chain); throws when it cannot be read. */
-  cardOwner: (card: string) => Promise<string | null>;
+  /** Reads a card the indexer does not know from the chain; null when it is not a Mooring card. */
+  readCard: (card: string) => Promise<ChainCard | null>;
   /** The fetch per channel; `webhook` is the SSRF-guarded one in production. */
   send: { email: typeof globalThis.fetch; webhook: typeof globalThis.fetch };
   /** Without it no e-mail is sent. */
@@ -52,6 +58,8 @@ export interface AlertSettingsHandlerDeps {
   from: string;
   /** True when the webhook host is private or does not resolve. */
   isPrivateHost: (url: URL) => Promise<boolean>;
+  /** For the webhook host lookup on save. Default 5 s, as on delivery. */
+  timeoutMs?: number;
   /** Allows http webhooks (local development only). */
   allowLocal: boolean;
   limiter: { take(key: string): boolean };
@@ -90,7 +98,7 @@ function view(card: string, s: AlertSettings | null) {
 
 /** The mail provider's error text can name the operator's account: the owner gets the status only. */
 const publicDetail = (channel: string, detail: string | null): string | null =>
-  channel === "email" && detail ? (/^HTTP \d+/.exec(detail)?.[0] ?? "send failed") : detail;
+  channel === "email" && detail && detail !== "timeout" ? (/^HTTP \d+/.exec(detail)?.[0] ?? "send failed") : detail;
 
 /** Prefixed so a confirmation MAC can never coincide with a session or challenge MAC. */
 const confirmMac = (payload: string, secret: string): Buffer =>
@@ -151,7 +159,11 @@ export function createAlertSettingsHandlers(deps: AlertSettingsHandlerDeps) {
 
   /** A route on one card, for its signed-in owner only. */
   function ownerRoute(
-    handle: (req: Request, at: { card: string; owner: string; secret: string; sql: SqlClient }) => Promise<Response>,
+    handle: (
+      req: Request,
+      /** `unindexed` is set when the card is on chain but has no `cards` row. */
+      at: { card: string; owner: string; secret: string; sql: SqlClient; unindexed: ChainCard | null },
+    ) => Promise<Response>,
     opts: { json?: boolean } = {},
   ) {
     return async (req: Request, ctx: Ctx): Promise<Response> => {
@@ -162,15 +174,29 @@ export function createAlertSettingsHandlers(deps: AlertSettingsHandlerDeps) {
       if (!StrKey.isValidContract(card)) return json({ error: "invalid_card" }, 400);
       const owner = deps.sessionOwner(req);
       if (!owner) return json({ error: "unauthorized" }, 401);
-      let actual: string | null;
-      try {
-        actual = await deps.cardOwner(card);
-      } catch {
+      const sql = deps.sql();
+      const unavailable = (source: "database" | "chain", e: unknown) => {
+        console.error(`alerts: ${source} read failed`, { card, error: e instanceof Error ? e.message : String(e) });
         return json({ error: "chain_unavailable" }, 503);
+      };
+      let actual: string | undefined;
+      try {
+        actual = (await getCard(sql, card))?.owner;
+      } catch (e) {
+        return unavailable("database", e);
+      }
+      let unindexed: ChainCard | null = null;
+      if (!actual) {
+        try {
+          unindexed = await deps.readCard(card);
+        } catch (e) {
+          return unavailable("chain", e);
+        }
+        actual = unindexed?.owner;
       }
       if (!actual) return json({ error: "unknown_card" }, 404);
       if (actual !== owner) return json({ error: "forbidden" }, 403);
-      return handle(req, { card, owner, secret: passed.secret, sql: deps.sql() });
+      return handle(req, { card, owner, secret: passed.secret, sql, unindexed });
     };
   }
 
@@ -198,7 +224,9 @@ export function createAlertSettingsHandlers(deps: AlertSettingsHandlerDeps) {
       const url = new URL(raw);
       if (url.protocol !== "https:" && url.protocol !== "http:") return { error: "invalid_webhook" };
       if (url.username || url.password) return { error: "invalid_webhook" };
-      if (await deps.isPrivateHost(url)) return { error: "private_webhook" };
+      // A host whose lookup hangs is unreachable, which is the same answer.
+      const isPrivate = await withTimeout(deps.isPrivateHost(url), deps.timeoutMs ?? 5000).catch(() => true);
+      if (isPrivate) return { error: "private_webhook" };
       if (url.protocol === "http:" && !deps.allowLocal) return { error: "invalid_webhook" };
       webhookUrl = raw;
     }
@@ -253,9 +281,11 @@ export function createAlertSettingsHandlers(deps: AlertSettingsHandlerDeps) {
 
     /** PUT /api/cards/:card/alerts — replaces the settings. */
     put: ownerRoute(
-      async (req, { card, owner, secret, sql }) => {
+      async (req, { card, owner, secret, sql, unindexed }) => {
         const input = await parsePut(req);
         if ("error" in input) return json(input, 400);
+        // `alert_settings.card` references `cards`; the row is what `track` would insert.
+        if (unindexed) await insertCard(sql, { card, owner, trackedBy: "manual", label: unindexed.label });
         const before = await getAlertSettings(sql, card);
         const { resendConfirmation, ...fields } = input;
         const saved = await upsertAlertSettings(sql, { card, owner, ...fields });
