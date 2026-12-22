@@ -56,6 +56,7 @@ PR #1, D2 in PR #2.
 - **Example seller** (`apps/seller`) — Mooring's hosted reference seller at `api.mooring.live`: one paid quote over x402 (`/quote`) and over MPP charge with a card-aware verifier (`/quote/mpp`); see [`docs/seller.md`](docs/seller.md).
 - **Indexer** (`apps/web/lib/indexer`, Neon Postgres) — built: every card an owner created from any
   client, a per-card activity feed with tx hashes, verified merchant names across devices; `docs/indexer.md`.
+  On top of it: owner alerts by e-mail or webhook and CSV export; [`docs/alerts.md`](docs/alerts.md).
 - **Agent kit** (`packages/create-mooring-agent`) — `npx create-mooring-agent`: a small TypeScript agent that pays a service from a card through `pay()` (x402 or MPP charge), with local caps and a signed receipt ledger.
 - **Evidence package** — delivered: `docs/testnet.md` (D1–D3 hashes), `docs/web-app.md` (checklist + screenshots), CI on every PR.
 
@@ -169,6 +170,7 @@ real testnet transactions; they are never run in CI.
 - `docs/web-app.md` — the web app: screens, architecture, configuration, deployment,
   manual testnet checklist
 - `packages/x402-client/README.md` — the agent-side client package (x402, MPP charge, guard rails, receipts)
+- [`docs/alerts.md`](docs/alerts.md) — spending and refusal alerts, webhook verification, CSV export and setup
 - `docs/seller.md` — the hosted example seller (`apps/seller`, `api.mooring.live`)
 - `docs/upstream/stellar-mpp-sdk-contract-payers.md` — the upstream patch that lets `@stellar/mpp` servers accept card payers
 

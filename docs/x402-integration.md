@@ -494,7 +494,13 @@ receipt of each denied payment is POSTed to `<report.url | appUrl | https://app.
 with `content-type: application/json` and a 3 s timeout. The request is not awaited; a failure goes
 to `onError` or is ignored, and `pay()` rejects with the same error either way. The CLI
 (`--no-report` to opt out), the agent kit and the MCP server turn it on unless
-`MOORING_REPORT_DENIALS=0`.
+`MOORING_REPORT_DENIALS=0`. The CLI and the kit report to `https://app.mooring.live`; the MCP server
+honours `MOORING_APP_URL`.
+
+The app stores a report only when the signature is valid, the timestamp is within 10 minutes of its
+own clock, the card is indexed and the signing key is the card's current signer; the body is limited
+to 8 KiB and each IP to 60 reports per minute. Stored refusals are visible to the card's signed-in
+owner only, and can trigger an alert. Answers and alert setup: [alerts.md](alerts.md#denial-reports).
 
 #### What a denial report contains
 
