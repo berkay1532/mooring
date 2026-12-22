@@ -30,6 +30,9 @@ third party ever holds them.
 
 Active development, **Stellar testnet only** — not audited, not on mainnet.
 
+**Second month:** the MCP server, owner alerts and the pubnet preflight have shipped; mainnet follows the
+audit ([mainnet runbook draft](docs/mainnet-runbook.md)).
+
 **D1 (card contract) and D2 (x402 integration) are delivered; D3 in progress —
 part 1 (on-chain labels) landed, part 2 (the web app) is in review.** D1 landed in
 PR #1, D2 in PR #2.
