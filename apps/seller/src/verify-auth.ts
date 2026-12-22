@@ -18,10 +18,25 @@ export function addressCredentials(credentials: xdr.SorobanCredentials): xdr.Sor
 }
 
 /**
+ * True for the one kind of entry whose signature is not verified off-chain:
+ * the payer's own, when the payer (the address of the credential's DID) is a
+ * contract. Its `__check_auth` runs in the enforcing simulation. Every other
+ * entry, a `G…` payer's own included, goes through `verifyAuthEntrySignature`.
+ */
+export function isContractPayerEntry(credentials: xdr.SorobanAddressCredentials, payer: string): boolean {
+  return (
+    credentials.address.type === "scAddressTypeContract" &&
+    Address.fromScAddress(credentials.address).toString() === payer
+  );
+}
+
+/**
  * Verifies the ed25519 signature carried by an auth entry whose authorizer is
  * a Stellar account (`G…`), against the same preimage `authorizeEntry` signs
  * and the network validates. A contract authorizer (a card's `__check_auth`)
- * cannot be verified off-chain; the enforcing simulation does that.
+ * cannot be verified off-chain and is rejected; for the payer's own entry the
+ * caller skips this check (`isContractPayerEntry`) and the enforcing simulation
+ * decides.
  *
  * Ported from the `@stellar/mpp` SDK's `verifyAuthEntrySignature`.
  *

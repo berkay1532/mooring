@@ -13,7 +13,7 @@ import { randomUUID } from "node:crypto";
 import { getNetworkPassphrase } from "@x402/stellar";
 import { chargeMethod, type ChargeRequest } from "@mooring-live/x402-client";
 import { Errors, Method, Receipt, Store } from "mppx";
-import { addressCredentials, verifyAuthEntrySignature } from "./verify-auth.js";
+import { addressCredentials, isContractPayerEntry, verifyAuthEntrySignature } from "./verify-auth.js";
 
 export type StellarNetwork = "stellar:testnet" | "stellar:pubnet";
 
@@ -187,8 +187,9 @@ export function cardChargeServer(opts: CardChargeServerOptions) {
     }
 
     // 4. Every auth entry is a bounded address credential; one by `from`
-    //    covers exactly this transfer. Account signatures are checked here; a
-    //    contract's `__check_auth` runs in the enforcing simulation.
+    //    covers exactly this transfer. Signatures are checked here, except on
+    //    a contract payer's own entry: its `__check_auth` runs in the
+    //    enforcing simulation.
     const latest = await opts.rpc.latestLedger();
     let covered = false;
     for (const entry of invoke.auth ?? []) {
@@ -200,7 +201,7 @@ export function cardChargeServer(opts: CardChargeServerOptions) {
         refuse(MSG.noAuth, `auth entry expires at ledger ${expiry}, outside (${latest}, ${latest + MAX_AUTH_LEDGERS}]`);
       }
       const authorizer = Address.fromScAddress(credentials.address).toString();
-      if (StrKey.isValidEd25519PublicKey(authorizer)) {
+      if (!isContractPayerEntry(credentials, sourceAddr)) {
         try {
           verifyAuthEntrySignature(entry, passphrase);
         } catch (err) {

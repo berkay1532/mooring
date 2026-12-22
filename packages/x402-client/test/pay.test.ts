@@ -628,11 +628,12 @@ describe("pay", () => {
       const commit = vi.spyOn(guard, "commit");
       return { guard, reserve, commit };
     }
-    const badSeq = (text: string) => () =>
-      new Response(JSON.stringify({ error: `transaction rejected: ${text}` }), {
-        status: 400,
-        headers: { "content-type": "application/json" },
-      });
+    /** The seller's problem body for an envelope the network refused with `text`. */
+    const badSeq = (text: string, status = 402) => () =>
+      new Response(
+        JSON.stringify({ detail: `Payment verification failed: transaction rejected by the network: ${text}.` }),
+        { status, headers: { "content-type": "application/problem+json" } },
+      );
 
     it("retries once on sequence_conflict keeping the reservation, then fails", async () => {
       const { getAccount } = stubMppRpc();
@@ -687,12 +688,63 @@ describe("pay", () => {
       expect(receipts.map((r) => [r.status, r.txHash])).toEqual([["settled", MPP_TX]]);
     });
 
+    // Only the seller's 402 says "not applied, pay again"; under any other
+    // status the text does not prove that the transaction was refused.
+    for (const [status, text] of [
+      [500, "tx_bad_seq"],
+      [502, "txBAD_SEQ"],
+      [503, "tx_bad_seq"],
+      [400, "tx_bad_seq"],
+    ] as const) {
+      it(`a ${status} carrying ${text} is unconfirmed, not retried, and counts as spent`, async () => {
+        const { getAccount } = stubMppRpc();
+        const { guard, commit } = spiedGuard();
+        const receipts: MooringReceipt[] = [];
+        const onPaymentError = vi.fn();
+        // A second paid attempt would settle: it must not be made.
+        const fetch = scripted(() => mppChallengeResponse(), badSeq(text, status), mppPaid);
+
+        const err = await pay("http://api.test/weather", undefined, {
+          ...opts(fetch),
+          guard,
+          onPaymentError,
+          onReceipt: (r) => receipts.push(r),
+        }).catch((e) => e);
+
+        expect(err).toBeInstanceOf(PaymentError);
+        expect(err.kind).toBe("unconfirmed");
+        expect(err.detail).toContain(`${status} without a Payment-Receipt`);
+        expect(err.detail).toContain(`seller said: Payment verification failed: transaction rejected by the network: ${text}.`);
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(getAccount).toHaveBeenCalledTimes(1);
+        expect(commit).toHaveBeenCalledTimes(1);
+        expect(commit).toHaveBeenCalledWith(expect.anything(), "settled");
+        expect(onPaymentError).toHaveBeenCalledTimes(1);
+        expect(onPaymentError).toHaveBeenCalledWith(err);
+        expect(receipts.map((r) => r.status)).toEqual(["failed"]);
+        expect(await guard.snapshot(CARD)).toMatchObject({ daily: "10000", reserved: "0" });
+      });
+    }
+
+    it("a 5xx with the bad-sequence text on the retry is unconfirmed too", async () => {
+      stubMppRpc();
+      const { guard, commit } = spiedGuard();
+      const fetch = scripted(() => mppChallengeResponse(), badSeq("tx_bad_seq"), badSeq("tx_bad_seq", 500));
+
+      const err = await pay("http://api.test/weather", undefined, { ...opts(fetch), guard }).catch((e) => e);
+
+      expect(err).toMatchObject({ name: "PaymentError", kind: "unconfirmed" });
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(commit).toHaveBeenCalledTimes(1);
+      expect(commit).toHaveBeenCalledWith(expect.anything(), "settled");
+    });
+
     it("a sequence_conflict in the WWW-Authenticate of the paid response is retried too", async () => {
       stubMppRpc();
       const { guard, reserve } = spiedGuard();
       const fetch = scripted(
         () => mppChallengeResponse(),
-        () => new Response(null, { status: 401, headers: { "WWW-Authenticate": 'Payment error="tx_bad_seq"' } }),
+        () => new Response(null, { status: 402, headers: { "WWW-Authenticate": 'Payment error="tx_bad_seq"' } }),
         mppPaid,
       );
 

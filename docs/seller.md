@@ -49,7 +49,9 @@ The card-aware verifier accepts a payment only when all of the following hold:
    Every auth entry is an address credential with no sub-invocations; one by `from` covers exactly
    this transfer.
 5. **Bounded auth window.** Each auth entry expires after the latest ledger and at most **120
-   ledgers** (about 10 minutes) ahead of it. Signatures of `G...` authorizers are checked locally.
+   ledgers** (about 10 minutes) ahead of it. Every entry's signature is checked locally, except
+   the entry of a paying contract (`C...`) itself, whose `__check_auth` runs in the simulation below;
+   an entry of any other contract is refused.
 6. **Enforcing simulation, then broadcast.** The envelope is simulated in enforce mode, so a
    card's `__check_auth` runs and its refusal (budget, allowlist, expiry, frozen) surfaces as the
    402 reason. Only then is it broadcast, and the seller waits for the transaction to reach

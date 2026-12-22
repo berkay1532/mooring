@@ -370,9 +370,10 @@ function sellerRefusal(body: string, challenge: string): { text: string; line: s
 
 /**
  * Pays an MPP charge. A `sequence_conflict` (the agent account's sequence
- * moved under an unsponsored payment: `txBAD_SEQ` from the simulation or the
- * seller) means the transaction was not applied, so the payment is retried
- * once from a fresh credential under the same reservation.
+ * moved under an unsponsored payment: `txBAD_SEQ` from the simulation, or from
+ * the seller in a 402) means the transaction was not applied, so the payment is
+ * retried once from a fresh credential under the same reservation. The same
+ * text under any other status is `unconfirmed`.
  */
 async function payMpp(
   opts: PayOptions,
@@ -434,12 +435,19 @@ async function payMpp(
       // Read from a clone, so the caller's response keeps its body.
       const body = await response.clone().text().catch(() => "");
       const challenge = response.headers.get("WWW-Authenticate") ?? "";
-      if (isSequenceConflict(`${body}\n${challenge}`)) {
+      const badSequence = isSequenceConflict(`${body}\n${challenge}`);
+      if (badSequence && response.status === 402) {
         // Not applied: the network refused the sequence, nothing was spent.
         throw sequenceConflict(`seller answered ${response.status}`);
       }
       const refusal = sellerRefusal(body, challenge);
-      if (refusal.text.includes(SELLER_REFUSAL_MARKER)) {
+      if (badSequence) {
+        // Only a 402 asks for payment again. Under any other status the text
+        // does not prove that this payment was not applied (a seller that
+        // broadcast twice sees it for the second attempt), so it is
+        // unconfirmed below: not retried, and counted as spent.
+        sellerSaid = refusal.line;
+      } else if (refusal.text.includes(SELLER_REFUSAL_MARKER)) {
         // The seller refused the credential at verification.
         const denial = classifySellerRefusal(refusal.text, {
           card: opts.card,

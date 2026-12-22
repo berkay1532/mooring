@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GuardDenied } from "../src/denial.js";
 import type { Guard, GuardTerms } from "../src/guard/types.js";
 import { defaultStateDir, fileGuard, loadGuardConfig } from "../src/node/index.js";
@@ -28,6 +28,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await fs.rm(dir, { recursive: true, force: true });
 });
 
@@ -204,6 +205,103 @@ describe("withLock", () => {
     const started = Date.now();
     await expect(withLock(dir, async () => 1)).rejects.toThrow(/spend\.lock/);
     expect(Date.now() - started).toBeGreaterThanOrEqual(1900);
+  });
+
+  it("writes a fresh owner token into the lock on every hold", async () => {
+    const lock = path.join(dir, "spend.lock");
+    const read = () => fs.readFile(lock, "utf8");
+    const first = await withLock(dir, read);
+    const second = await withLock(dir, read);
+    expect(first).toMatch(/^[0-9a-f-]{36}$/);
+    expect(second).toMatch(/^[0-9a-f-]{36}$/);
+    expect(second).not.toBe(first);
+  });
+
+  it("a holder whose lock was taken over does not remove the new owner's lock", async () => {
+    const lock = path.join(dir, "spend.lock");
+    await withLock(dir, async () => {
+      await fs.rm(lock);
+      await fs.writeFile(lock, "another-owner");
+    });
+    expect(await fs.readFile(lock, "utf8")).toBe("another-owner");
+  });
+
+  describe("two processes taking over one stale lock", () => {
+    const deferred = () => {
+      let resolve!: () => void;
+      const promise = new Promise<void>((r) => (resolve = r));
+      return { promise, resolve };
+    };
+
+    /** Leaves a lock a crashed holder wrote a minute ago. */
+    async function staleLock() {
+      const lock = path.join(dir, "spend.lock");
+      await fs.writeFile(lock, "crashed-owner");
+      const old = new Date(Date.now() - 60_000);
+      await fs.utimes(lock, old, old);
+      return lock;
+    }
+
+    /**
+     * Runs the slow process B up to `paused`, lets A take the lock over and
+     * hold it, resumes B, and checks that B only gets in after A left.
+     */
+    async function race(lock: string, paused: Promise<void>, resumeB: () => void) {
+      const events: string[] = [];
+      const b = withLock(dir, async () => {
+        events.push("B in");
+      });
+      await paused;
+
+      const aInside = deferred();
+      const aLeave = deferred();
+      const a = withLock(dir, async () => {
+        events.push("A in");
+        const token = await fs.readFile(lock, "utf8");
+        aInside.resolve();
+        await aLeave.promise;
+        // Still A's own lock after B's attempt.
+        expect(await fs.readFile(lock, "utf8")).toBe(token);
+        events.push("A out");
+      });
+      await aInside.promise;
+      resumeB();
+      await new Promise((r) => setTimeout(r, 150));
+      expect(events).toEqual(["A in"]);
+
+      aLeave.resolve();
+      await Promise.all([a, b]);
+      expect(events).toEqual(["A in", "A out", "B in"]);
+      // Neither the lock nor a renamed copy is left behind.
+      expect(await fs.readdir(dir)).toEqual([]);
+    }
+
+    it("the slower one, having judged the old lock stale, leaves the new owner's lock alone", async () => {
+      const lock = await staleLock();
+      const reached = deferred();
+      const resume = deferred();
+      const stat = fs.stat.bind(fs);
+      vi.spyOn(fs, "stat").mockImplementationOnce((async (p: string) => {
+        const result = await stat(p);
+        reached.resolve();
+        await resume.promise;
+        return result;
+      }) as never);
+      await race(lock, reached.promise, resume.resolve);
+    });
+
+    it("the slower one puts the new owner's lock back when its rename caught that one", async () => {
+      const lock = await staleLock();
+      const reached = deferred();
+      const resume = deferred();
+      const rename = fs.rename.bind(fs);
+      vi.spyOn(fs, "rename").mockImplementationOnce(async (from, to) => {
+        reached.resolve();
+        await resume.promise;
+        return rename(from, to);
+      });
+      await race(lock, reached.promise, resume.resolve);
+    });
   });
 });
 

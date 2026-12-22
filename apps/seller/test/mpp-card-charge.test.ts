@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Asset, Keypair, Operation, StrKey, xdr } from "@stellar/stellar-sdk";
+import { Address, Asset, Keypair, Operation, StrKey, xdr } from "@stellar/stellar-sdk";
 import { cardChargeMethod } from "@mooring-live/x402-client";
 import { Challenge, Receipt } from "mppx";
 import type { ChargeRpc } from "../src/mpp-card-charge.js";
@@ -130,6 +130,49 @@ describe("card-aware MPP charge", () => {
     expect(why).toContain("signature does not match");
     expect(rpc.simulate).not.toHaveBeenCalled();
     expect(rpc.send).not.toHaveBeenCalled();
+  });
+
+  describe("a second auth entry next to the payer's own", () => {
+    /** The card's envelope plus a copy of its auth entry in another authorizer's name. */
+    async function withSecondEntry(address: string, signature = xdr.ScVal.scvVoid()) {
+      const rpc = fakeChargeRpc();
+      const app = sellerApp(rpc);
+      const { agent, credential } = await credentialFor(app, "card");
+      const tx = envelopeOf(credential);
+      const own = (tx.operations[0] as Operation.InvokeHostFunction).auth![0]!;
+      if (own.credentials.type !== "sorobanCredentialsAddress") throw new Error("expected v1 address credentials");
+      const second = new xdr.SorobanAuthorizationEntry({
+        credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+          new xdr.SorobanAddressCredentials({
+            address: Address.fromString(address).toScAddress(),
+            nonce: xdr.Int64.fromString("8"),
+            signatureExpirationLedger: own.credentials.address.signatureExpirationLedger,
+            signature,
+          }),
+        ),
+        rootInvocation: own.rootInvocation,
+      });
+      const transaction = rebuild(tx, { auth: [own, second], signer: agent });
+      return { rpc, res: await paid(app, withEnvelope(credential, { transaction })) };
+    }
+
+    it("rejects an unsigned entry of another account", async () => {
+      const { rpc, res } = await withSecondEntry(Keypair.random().publicKey());
+      const { detail, why } = await refusal(res);
+      expect(detail).toContain("no authorization entry authorizes the transfer");
+      expect(why).toContain("auth entry signature must be a vector of account signatures");
+      expect(rpc.simulate).not.toHaveBeenCalled();
+      expect(rpc.send).not.toHaveBeenCalled();
+    });
+
+    it("rejects an entry of a contract that is not the payer", async () => {
+      const { rpc, res } = await withSecondEntry(StrKey.encodeContract(Buffer.alloc(32, 9)));
+      const { detail, why } = await refusal(res);
+      expect(detail).toContain("no authorization entry authorizes the transfer");
+      expect(why).toContain("auth entry authorizer must be a Stellar account");
+      expect(rpc.simulate).not.toHaveBeenCalled();
+      expect(rpc.send).not.toHaveBeenCalled();
+    });
   });
 
   it("rejects a DID that is not the transfer's from", async () => {

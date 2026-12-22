@@ -462,7 +462,9 @@ Until it lands, an MPP seller built on the stock server will refuse a card.
   `transaction was not accepted: …`); then the error's `transaction` and the receipt's `txHash`
   carry the hash for reconciliation. The card may have been debited; reconcile before retrying.
 - `sequence_conflict`: an agent-paid credential carries the agent account's next sequence number
-  and it moved. Nothing was applied, so `pay()` retries **once** from a fresh credential.
+  and it moved. Nothing was applied, so `pay()` retries **once** from a fresh credential. This holds
+  only when the seller answers `402` with the bad-sequence text (`tx_bad_seq` / `txBAD_SEQ`), or the
+  client's own simulation reports it; the same text under any other status is `unconfirmed`.
   Agent-paid MPP payments are serialized per agent key within one process, inside `pay()`; if you drive the lower-level
   charge method yourself, run them one at a time.
 
