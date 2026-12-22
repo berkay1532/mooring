@@ -5,7 +5,7 @@ import { fromRpcEvent } from "./normalize/rpc";
 import type { EventFilter, EventsRpc } from "./rpc";
 import { RpcError } from "./rpc";
 import { applyEvents, getState, knownCards, markTick, setCursor, tryLock, unlock, type ReadLabel } from "./store";
-import type { IndexedEvent } from "./types";
+import type { IndexedEvent, NewPayment } from "./types";
 
 export interface TickDeps {
   sql: SqlClient;
@@ -15,6 +15,8 @@ export interface TickDeps {
   now?: () => number;
   /** Fills `cards.label` for a newly created card (the label is a constructor argument, not an event). */
   readLabel?: ReadLabel;
+  /** Gets the payments each page inserted (alerts). Awaited; a throw is logged and never fails the tick. */
+  onPayments?: (payments: NewPayment[]) => Promise<void>;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -130,9 +132,18 @@ export async function tick(deps: TickDeps, opts: TickOptions = {}): Promise<Tick
       const events = page.events.map(fromRpcEvent).filter((e): e is IndexedEvent => e !== null);
       events.sort((a, b) => a.ledger - b.ledger || a.eventId.localeCompare(b.eventId));
       result.events += events.length;
-      result.written += (await applyEvents(deps.sql, events, known, deps.factory, { readLabel: deps.readLabel })).written;
+      const applied = await applyEvents(deps.sql, events, known, deps.factory, { readLabel: deps.readLabel });
+      result.written += applied.written;
       result.lastLedger = end - 1;
       await setCursor(deps.sql, { cursor: page.cursor ?? null, lastLedger: end - 1 });
+      // After the cursor, so a slow or killed delivery never holds back ingestion.
+      if (deps.onPayments && applied.payments.length > 0) {
+        try {
+          await deps.onPayments(applied.payments);
+        } catch (e) {
+          log("indexer: onPayments failed", { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
       pos = end;
     }
     result.caughtUp = pos > bounds.latest;

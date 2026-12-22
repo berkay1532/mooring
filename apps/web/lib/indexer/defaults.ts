@@ -2,6 +2,8 @@
 import { StrKey } from "@stellar/stellar-sdk";
 
 import { createDenialsHandler, type DenialsHandlerDeps } from "../alerts/denials";
+import { runDenialAlert, runPaymentAlerts, type AlertDeps } from "../alerts/run";
+import { createGuardedFetch } from "../alerts/webhook";
 import { requireOwner } from "../auth/session";
 import { config } from "../config";
 import { createRateLimiter } from "../merchants/ratelimit";
@@ -18,18 +20,48 @@ import { jsonRpc } from "./rpc";
 
 let memo: IndexerHandlers | null = null;
 
+const lookupAll = async (host: string) => (await dnsLookup(host, { all: true })).map((a) => a.address);
+const logWarn = (m: string, x?: unknown) => console.warn(m, x ?? "");
+
+/** Alert delivery wiring. Webhook URLs are owner-supplied, so they go through the SSRF guard on every send. */
+function alertDeps(): AlertDeps {
+  return {
+    sql: getSql(),
+    readInfo,
+    fetch,
+    webhookFetch: createGuardedFetch({
+      allowLocal: process.env.MOORING_RESOLVER_ALLOW_LOCAL === "1",
+      lookup: lookupAll,
+      fetch: pinnedFetch,
+      dispatcherFor: pinnedDispatcher,
+      closeDispatcher: closePinned,
+    }),
+    resendApiKey: process.env.RESEND_API_KEY || undefined,
+    from: process.env.ALERT_FROM_EMAIL || "Mooring <alerts@mooring.live>",
+    appUrl: process.env.NEXT_PUBLIC_APP_URL || "https://app.mooring.live",
+    log: logWarn,
+  };
+}
+
 const readLabel = async (card: string) => (await readInfo(card)).label || null;
 
 export function indexerHandlers(): IndexerHandlers {
   if (memo) return memo;
   memo = createIndexerHandlers({
     sql: getSql,
-    tick: { rpc: jsonRpc(config.rpcUrl), factory: config.factory, usdc: config.usdc, readLabel, log: (m, x) => console.warn(m, x ?? "") },
+    tick: {
+      rpc: jsonRpc(config.rpcUrl),
+      factory: config.factory,
+      usdc: config.usdc,
+      readLabel,
+      onPayments: (payments) => runPaymentAlerts(alertDeps(), payments),
+      log: logWarn,
+    },
     limiter: createRateLimiter({ limit: 120, windowMs: 60_000 }),
     resolve: (url) =>
       resolveMerchant(url, {
         fetch: pinnedFetch,
-        lookup: async (host) => (await dnsLookup(host, { all: true })).map((a) => a.address),
+        lookup: lookupAll,
         network: config.network,
         asset: config.usdc,
         allowLocal: process.env.MOORING_RESOLVER_ALLOW_LOCAL === "1",
@@ -81,6 +113,7 @@ export function denialsHandler(defer: DenialsHandlerDeps["defer"]): ReturnType<t
     readSigner,
     limiter: createRateLimiter({ limit: 60, windowMs: 60_000 }),
     defer,
+    onStored: (denial) => runDenialAlert(alertDeps(), denial),
   });
   return denials;
 }

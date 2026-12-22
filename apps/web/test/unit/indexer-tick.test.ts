@@ -6,6 +6,7 @@ import type { RpcEventLike } from "../../lib/indexer/normalize/rpc";
 import { RpcError, type EventsRpc, type GetEventsRequest } from "../../lib/indexer/rpc";
 import { getState, listActivity, listCards, tryLock, unlock } from "../../lib/indexer/store";
 import { buildFilters, cardFilters, tick } from "../../lib/indexer/tick";
+import type { NewPayment } from "../../lib/indexer/types";
 import rpcEvents from "../fixtures/indexer/rpc-events.json";
 import { testDb } from "../helpers/pglite";
 
@@ -111,6 +112,36 @@ describe("indexer/tick", () => {
     const r2 = await tick({ sql: db, rpc: full.rpc, factory: FACTORY, usdc: USDC }, { chunkLedgers: 8, limit: 3, maxPages: 20 });
     expect(r2.caughtUp).toBe(true);
     expect(full.calls.some((c) => (c.endLedger ?? 0) - (c.startLedger ?? 0) === 1)).toBe(true);
+  });
+
+  it("hands new payments to onPayments, awaits it, and survives a throw", async () => {
+    const own = await testDb();
+    try {
+      const { rpc } = fakeRpc({ oldest: 5_880_000, latest: 5_920_000 });
+      const seen: NewPayment[] = [];
+      const logged: string[] = [];
+      const r = await tick(
+        {
+          sql: own,
+          rpc,
+          factory: FACTORY,
+          usdc: USDC,
+          log: (m) => void logged.push(m),
+          onPayments: async (payments) => {
+            expect(payments.length).toBeGreaterThan(0);
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            seen.push(...payments);
+            throw new Error("mail down");
+          },
+        },
+        { chunkLedgers: 10_000, maxPages: 10 },
+      );
+      expect(r).toMatchObject({ caughtUp: true, written: 15 });
+      expect(seen.map((p) => p.card)).toContain(CBI3);
+      expect(logged).toContain("indexer: onPayments failed");
+    } finally {
+      await own.close();
+    }
   });
 
   it("is skipped while another tick holds a fresh lock, and always releases its own", async () => {

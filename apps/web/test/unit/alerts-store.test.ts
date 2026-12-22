@@ -4,11 +4,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   countAlertsSince,
   getAlertSettings,
+  getAlertSettingsForCards,
   insertDenial,
   listAlertLog,
   listDenials,
   recordAlert,
   setEmailVerified,
+  updateAlertStatus,
   upsertAlertSettings,
 } from "../../lib/alerts/store";
 import { applyEvents, insertCard, listActivity, upsertLabel } from "../../lib/indexer/store";
@@ -133,6 +135,24 @@ describe("alerts/store", () => {
     expect(await countAlertsSince(db, CARD, "test", new Date(Date.now() - 60_000))).toBe(2);
     expect(await countAlertsSince(db, CARD, "denial", new Date(Date.now() - 60_000))).toBe(0);
     expect(await countAlertsSince(db, CARD, "test", new Date(Date.now() + 60_000))).toBe(0);
+  });
+
+  it("updateAlertStatus rewrites one (key, channel) row", async () => {
+    const row = { card: CARD, kind: "test", dedupeKey: "test:1", status: "skipped" as const };
+    await recordAlert(db, { ...row, channel: "email" });
+    await recordAlert(db, { ...row, channel: "webhook" });
+    await updateAlertStatus(db, { dedupeKey: "test:1", channel: "webhook", status: "failed", detail: "HTTP 500" });
+    const log = await listAlertLog(db, CARD, 10);
+    expect(log.map((r) => [r.channel, r.status, r.detail]).sort()).toEqual([
+      ["email", "skipped", null],
+      ["webhook", "failed", "HTTP 500"],
+    ]);
+  });
+
+  it("getAlertSettingsForCards returns only cards that have a row", async () => {
+    await upsertAlertSettings(db, { card: CARD, owner: OWNER });
+    expect((await getAlertSettingsForCards(db, [CARD, OTHER])).map((s) => s.card)).toEqual([CARD]);
+    expect(await getAlertSettingsForCards(db, [])).toEqual([]);
   });
 
   it("applyEvents returns only the payments it inserted", async () => {

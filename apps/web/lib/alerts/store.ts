@@ -93,6 +93,13 @@ export async function getAlertSettings(sql: SqlClient, card: string): Promise<Al
   return rows[0] ? toSettings(rows[0]) : null;
 }
 
+/** The settings rows of any of `cards`, in one query. */
+export async function getAlertSettingsForCards(sql: SqlClient, cards: string[]): Promise<AlertSettings[]> {
+  if (cards.length === 0) return [];
+  const rows = await sql.query<SettingsRow>(`select ${SETTINGS_COLUMNS} from alert_settings where card = any($1::text[])`, [cards]);
+  return rows.map(toSettings);
+}
+
 export interface AlertSettingsInput {
   card: string;
   owner: string;
@@ -161,6 +168,19 @@ export async function recordAlert(
     [row.card, row.kind, row.dedupeKey, row.channel, row.status, row.detail ?? null],
   );
   return rows.length > 0;
+}
+
+/** Sets the outcome of a delivery that `recordAlert` claimed. */
+export async function updateAlertStatus(
+  sql: SqlClient,
+  row: { dedupeKey: string; channel: AlertChannel; status: "sent" | "failed"; detail?: string | null },
+): Promise<void> {
+  await sql.query("update alert_log set status = $3, detail = $4 where dedupe_key = $1 and channel = $2", [
+    row.dedupeKey,
+    row.channel,
+    row.status,
+    row.detail ?? null,
+  ]);
 }
 
 export async function listAlertLog(sql: SqlClient, card: string, limit: number): Promise<AlertLogRow[]> {
