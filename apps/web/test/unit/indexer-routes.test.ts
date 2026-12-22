@@ -255,5 +255,5 @@ describe("indexer/handlers", () => {
         await own.close();
       }
     }
-  });
+  }, 30_000); // two fresh PGlite databases; the CI runner needed 6.7 s
 });
