@@ -14,6 +14,8 @@ import { insertDenial } from "./store";
 
 /** How far a receipt's `ts` may be from the server clock. */
 const MAX_SKEW_MS = 600_000;
+/** The endpoint is unauthenticated until the signature check, so the body is capped. */
+const MAX_BODY_BYTES = 8 * 1024;
 
 export interface DenialsHandlerDeps {
   /** Resolved lazily so a missing DATABASE_URL yields 503, not a crash at import. */
@@ -43,12 +45,38 @@ function json(body: unknown, status = 200, headers: Record<string, string> = {})
 /** A string Postgres can store (no NUL) of a sane length. */
 const text = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && v.length <= max && !v.includes("\0");
 
+/** The body as text, or null once it exceeds the cap (declared or actually read). */
+async function readCapped(req: Request): Promise<string | null> {
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) return null;
+  const reader = req.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
+ * A receipt rebuilt from its known fields, or null. Extra keys are dropped here,
+ * so they never reach the signature's canonicalisation.
+ */
 function parseReceipt(body: unknown): Receipt | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   const r = body as Record<string, unknown>;
   const ok =
     r.v === 1 &&
-    text(r.id, 128) &&
+    // No ":" or newline: the id is part of the activity feed's cursor.
+    typeof r.id === "string" &&
+    /^[A-Za-z0-9_-]{1,128}$/.test(r.id) &&
     text(r.ts, 40) &&
     !Number.isNaN(Date.parse(r.ts)) &&
     (r.protocol === "x402" || r.protocol === "mpp") &&
@@ -64,7 +92,25 @@ function parseReceipt(body: unknown): Receipt | null {
     (r.txHash === undefined || text(r.txHash, 128)) &&
     text(r.status, 16) &&
     text(r.sig, 128);
-  return ok ? (body as Receipt) : null;
+  if (!ok) return null;
+  const { v, id, ts, protocol, card, agent, payTo, amount, asset, network, url, status, txHash, reason, sig } = body as Receipt;
+  return {
+    v,
+    id,
+    ts,
+    protocol,
+    card,
+    agent,
+    payTo,
+    amount,
+    asset,
+    network,
+    status,
+    sig,
+    ...(url === undefined ? {} : { url }),
+    ...(txHash === undefined ? {} : { txHash }),
+    ...(reason === undefined ? {} : { reason }),
+  };
 }
 
 export function createDenialsHandler(deps: DenialsHandlerDeps) {
@@ -82,7 +128,9 @@ export function createDenialsHandler(deps: DenialsHandlerDeps) {
 
     let body: unknown;
     try {
-      body = await req.json();
+      const raw = await readCapped(req);
+      if (raw === null) return json({ error: "too_large" }, 413);
+      body = JSON.parse(raw);
     } catch {
       return json({ error: "malformed" }, 400);
     }

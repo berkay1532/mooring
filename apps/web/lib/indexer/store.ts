@@ -320,8 +320,13 @@ async function onchainRows(sql: SqlClient, card: string, cursor: string | null |
 /** The `(ts, id)` position of a mixed or on-chain cursor; null starts at the top. */
 async function mixedPosition(sql: SqlClient, card: string, cursor: string | null | undefined): Promise<{ ts: string; id: string } | null> {
   const mixed = cursor ? MIXED_CURSOR.exec(cursor) : null;
-  // Normalised: `Date.parse` rolls over dates such as 30 February, which Postgres rejects.
-  if (mixed) return Number.isNaN(Date.parse(mixed[1])) ? null : { ts: new Date(mixed[1]).toISOString(), id: mixed[2] };
+  if (mixed) {
+    // Normalised: `Date.parse` rolls over dates such as 30 February, which Postgres rejects,
+    // as it does year 0000 and the five-digit year a rollover of 9999 gives.
+    const at = new Date(mixed[1]);
+    const year = at.getUTCFullYear();
+    return year >= 1 && year <= 9999 ? { ts: at.toISOString(), id: mixed[2] } : null;
+  }
   const c = decodeCursor(cursor);
   if (!c) return null;
   const rows = await sql.query<{ ts: string }>(

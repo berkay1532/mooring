@@ -137,7 +137,8 @@ export function createIndexerHandlers(deps: IndexerHandlerDeps) {
         },
         200,
         // Owner-only rows must not be served from a cache after the session ends.
-        includeDenials ? { ...headers, "cache-control": "no-store" } : headers,
+        // The body depends on the session, so the anonymous copy is not reused after sign-in.
+        { ...headers, ...(includeDenials ? { "cache-control": "no-store" } : {}), vary: "Cookie" },
       );
     },
 

@@ -117,6 +117,7 @@ describe("indexer/handlers", () => {
     const read = async (owner: string | null) => {
       const headers: Record<string, string> = owner ? { cookie: `${SESSION_COOKIE}=${issueSession(owner, secret, now)}` } : {};
       const res = await h.activity(get(`/api/cards/${CBI3}/activity`, headers), ctx({ card: CBI3 }));
+      expect(res.headers.get("vary")).toBe("Cookie");
       return { cache: res.headers.get("cache-control"), items: (await res.json()).items as Array<{ id: string; kind: string; merchantName: string | null }> };
     };
     for (const who of [null, RAIL]) {
@@ -127,10 +128,12 @@ describe("indexer/handlers", () => {
     const mine = await read(OWNER);
     expect(mine.items.filter((i) => i.kind === "denied")).toEqual([expect.objectContaining({ id: "denial:d1", merchantName: "other.example" })]);
     expect(mine.cache).toBe("no-store");
-    // An impossible date in a cursor is normalised, not passed to Postgres.
-    const feb30 = encodeURIComponent("ts:2026-02-30T00:00:00.000Z:x");
+    // Dates Postgres would reject never reach it: rolled over, or treated as no cursor.
     const cookie = `${SESSION_COOKIE}=${issueSession(OWNER, secret, now)}`;
-    expect((await h.activity(get(`/api/cards/${CBI3}/activity?cursor=${feb30}`, { cookie }), ctx({ card: CBI3 }))).status).toBe(200);
+    for (const ts of ["2026-02-30T00:00:00.000Z", "0000-01-01T00:00:00.000Z", "9999-12-31T24:00:00.000Z"]) {
+      const cursor = encodeURIComponent(`ts:${ts}:x`);
+      expect((await h.activity(get(`/api/cards/${CBI3}/activity?cursor=${cursor}`, { cookie }), ctx({ card: CBI3 }))).status).toBe(200);
+    }
   });
 
   it("GET merchants folds the allowlist and joins labels", async () => {

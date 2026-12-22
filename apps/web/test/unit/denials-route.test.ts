@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { receiptId, signReceipt, type Receipt } from "@mooring-live/x402-client";
+import { canonicalReceipt, receiptId, signReceipt, type Receipt } from "@mooring-live/x402-client";
 import { Keypair } from "@stellar/stellar-sdk";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -126,6 +126,50 @@ describe("alerts/denials handler", () => {
     expect(await send(receipt({ reason: "a\u0000b" }))).toMatchObject(malformed);
     expect(await send(receipt({ url: `https://seller.example/${"x".repeat(3000)}` }))).toMatchObject(malformed);
     expect(await send({ ...receipt(), payTo: undefined })).toMatchObject(malformed);
+  });
+
+  it("413 for a body over 8 KB, by content-length or by the bytes actually read", async () => {
+    const tooLarge = { status: 413, body: { error: "too_large" } };
+    const big = JSON.stringify({ ...receipt(), junk: "x".repeat(9 * 1024) });
+    expect(await send(big)).toMatchObject(tooLarge);
+    const call = async (req: Request) => {
+      const res = await createDenialsHandler(deps)(req, ctx());
+      return { status: res.status, body: await res.json() };
+    };
+    // A declared length over the cap is refused without reading the body.
+    const declared = new Request("http://app.local/x", { method: "POST", body: "{}", headers: { "content-length": "9000" } });
+    expect(await call(declared)).toMatchObject(tooLarge);
+    expect(declared.bodyUsed).toBe(false);
+    // No content-length and an endless stream: reading stops at the cap.
+    let pulled = 0;
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull: (c) => {
+        pulled += 1;
+        c.enqueue(new Uint8Array(1024).fill(32));
+      },
+      cancel: () => void (cancelled = true),
+    });
+    const chunked = new Request("http://app.local/x", { method: "POST", body: stream, duplex: "half" } as RequestInit);
+    expect(await call(chunked)).toMatchObject(tooLarge);
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThan(20);
+  });
+
+  it("verifies only the receipt's own fields: extra keys never reach canonicalisation", async () => {
+    // Signed over an extra key: canonicalReceipt includes it, the handler drops it, so the signature fails.
+    const extra = signReceipt({ ...receipt(), junk: { b: 1, a: 2 } } as Omit<Receipt, "sig">, seed1);
+    expect(canonicalReceipt(extra)).toContain('"junk"');
+    expect(await send(extra)).toMatchObject({ status: 403, body: { error: "bad_signature" } });
+    // Appended after signing: dropped, and the signed fields still verify.
+    const r = receipt();
+    expect(await send({ ...r, junk: "y" })).toMatchObject({ status: 200, body: { stored: true } });
+  });
+
+  it("400 for a receipt id outside [A-Za-z0-9_-]", async () => {
+    for (const id of ["a\nb", "a:b", "a b", "x".repeat(129)]) {
+      expect(await send(receipt({ id }))).toMatchObject({ status: 400, body: { error: "malformed" } });
+    }
   });
 
   it("422 when ts is more than 10 minutes from now, either way", async () => {
