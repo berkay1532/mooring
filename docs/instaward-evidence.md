@@ -76,22 +76,17 @@ the pubnet preparation pull request.
 | Row | PR | Docs | Evidence | Hashes | Status |
 |---|---|---|---|---|---|
 | D1(a) merchant directory | #24–#26 | [`web-app.md`](web-app.md) | "Merchant directory → `mooring pay`" | [`e343161a…3be0`](https://stellar.expert/explorer/testnet/tx/e343161a4264c407bf1556d32080b54195fe4eb978c55478f9ca18b5da0f3be0) | Delivered |
-| D1(b) `create-mooring-agent` + hosted seller | #31 (seller), #32 (kit) | [`seller.md`](seller.md), [kit README](../packages/create-mooring-agent/README.md) | "Week 3": Settlements, Kit (seller run locally) | [`46f5fdc7…7df8`](https://stellar.expert/explorer/testnet/tx/46f5fdc724a66f386b95812bb31b57698f4a456d62588e7633c0de40cbab7df8) | Delivered; kit 0.2.0 on npm (2026-12-24); owner-side pending: seller Vercel project, `api.mooring.live` CNAME |
+| D1(b) `create-mooring-agent` + hosted seller | #31 (seller), #32 (kit) | [`seller.md`](seller.md), [kit README](../packages/create-mooring-agent/README.md) | "Week 3": Settlements, Kit; "Week 4": Hosted seller live | [`46f5fdc7…7df8`](https://stellar.expert/explorer/testnet/tx/46f5fdc724a66f386b95812bb31b57698f4a456d62588e7633c0de40cbab7df8), [`152dffda…8774`](https://stellar.expert/explorer/testnet/tx/152dffdaa3f85a34a491060fba45474673b5aa809afdd42d8733ec39b03e8774) (x402 to api.mooring.live), [`9fa7ad95…3c25`](https://stellar.expert/explorer/testnet/tx/9fa7ad959c8f7fcf972a5b2286295c0f28d8cae628900e2b5a6ffcab21a73c25) (MPP to api.mooring.live) | Delivered; kit 0.2.0 on npm and `api.mooring.live` live (2026-12-24) |
 | D1(c) `@mooring-live/mcp` + skill | #33 (merged 2026-12-22) | [`mcp.md`](mcp.md), [`skills/mooring`](../skills/mooring/SKILL.md) | "Week 4": MCP over stdio | [`03696f9d…7be7`](https://stellar.expert/explorer/testnet/tx/03696f9df6ce41de54e75e82c83befcd3aa1511d43b2d0172c59d207f7b77be7), [`e2f9d08a…2188`](https://stellar.expert/explorer/testnet/tx/e2f9d08a690c187365686a9ed4db5ec36920ebf995d38bac288fff5bb45f2188) | Delivered; mcp 0.1.0 on npm (2026-12-24); owner-side pending: Claude Code run for the Loom, MCP payment to the hosted seller |
 | D2(a) indexer v1 | #28 (live 2026-11-26) | [`indexer.md`](indexer.md) | "Indexer v1 live on app.mooring.live" ([screenshot](screenshots/22-activity-feed.jpg)) | see that section | Delivered |
 | D2(b) `mooring create` | #27 | [CLI README](../packages/cli/README.md) | "`mooring create` — CLI cards at the app's salt" | [`ca2a7f2d…ba95`](https://stellar.expert/explorer/testnet/tx/ca2a7f2d27c256027258cecd46cea644c75da890c6847435365202be04a7ba95) | Delivered |
-| D2(c) alerts + CSV export | #34 (merged 2026-12-22) | [`alerts.md`](alerts.md) | "Week 4": Alerts (local app, production indexer database) | [`03696f9d…7be7`](https://stellar.expert/explorer/testnet/tx/03696f9df6ce41de54e75e82c83befcd3aa1511d43b2d0172c59d207f7b77be7) (threshold alert) | Delivered (webhook, CSV); owner-side pending: Vercel env, Resend, `CRON_SECRET`, alert e-mail screenshot |
+| D2(c) alerts + CSV export | #34 (merged 2026-12-22) | [`alerts.md`](alerts.md) | "Week 4": Alerts (local app, production indexer database) | [`03696f9d…7be7`](https://stellar.expert/explorer/testnet/tx/03696f9df6ce41de54e75e82c83befcd3aa1511d43b2d0172c59d207f7b77be7) (threshold alert) | Delivered (webhook, CSV); production configured 2026-12-24 (Resend domain, Vercel env, `CRON_SECRET`, tick workflow green); owner-side pending: alert e-mail screenshot |
 | D3(a) MPP charge behind `pay()` | #30 | [`x402-integration.md`](x402-integration.md) | "Week 3": Settlements | [`16440133…cae4`](https://stellar.expert/explorer/testnet/tx/164401337afbf1d85558fef5230a2729f95e74be26675369861e9457ba8bcae4) | Delivered; client/CLI 0.5.0 on npm (2026-12-24); owner-side pending: upstream PR |
 | D3(b) guard parity | #30 | [`x402-integration.md`](x402-integration.md) | "Week 3": Guard rails, Receipt ledger | none (refused before signing) | Delivered |
 | D3(c) pubnet flag, preflight, runbook | PR F (#35) | [`mainnet-runbook.md`](mainnet-runbook.md) (draft) | "Week 4": Pubnet preflight, Finding | simulation only | Delivered in PR F (#35), with the `fee_ceiling` explanation, simulate-stage refusals read from the diagnostic events, and an activity feed and CSV that list each event once; no mainnet deployment (out of scope) |
 
 ### Owner-side pending
 
-- Vercel env for alerts (`MOORING_AUTH_SECRET`, `RESEND_API_KEY`, `ALERT_FROM_EMAIL`,
-  `NEXT_PUBLIC_APP_URL`).
-- Resend account and domain.
-- GitHub secret `CRON_SECRET`.
-- Alert e-mail screenshot.
+- Alert e-mail screenshot (alerts are configured in production since 2026-12-24).
 - Loom recording (script: [`loom-script.md`](loom-script.md)).
-- Seller Vercel project and `api.mooring.live` CNAME.
 - Upstream PR ([draft](upstream/)).
