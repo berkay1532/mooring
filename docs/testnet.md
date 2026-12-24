@@ -906,10 +906,30 @@ The agent side ran in Claude Code with `@mooring-live/mcp@0.1.0` mounted over st
   and did not retry. The refusal appears as a **Refused** row in the card's activity feed once the
   owner signs in, and in the CSV (`GET /api/cards/CBXH…6ULP/activity.csv`, public rows for anyone).
 
-The recording itself (1 min 32 s, 1512×752, silent with captions) is assembled from the web app and
-Claude Code frames of that run; the owner uploads it with the award report. One observation for a
-later release: the `card_status` response gives the balance as a bare number, so the model wrote
-"the response doesn't name the currency" — the tool should say USDC.
+One observation for a later release: the `card_status` response gives the balance as a bare number,
+so the model wrote "the response doesn't name the currency" — the tool should say USDC.
+
+#### The recording (2026-12-24, research-agent-2)
+
+The walkthrough video is a screen recording (3 min 37 s, 1512×808, silent with captions) of the same
+flow on a second card created for the camera, `research-agent-2` =
+`CBCJI4WZZZ43KQEJPH5VXRVVREBIT7OB5SFK4CHWD3K6USI4IOSFIXVB` (same owner, agent key and policy as
+above, expiry 23 Jan 2027 21:28 UTC, one merchant `api.mooring.live`). It shows the wizard up to the
+confirmation step, the Claude Code session over MCP (`card_status`, a paid `quote`, the refused
+`weather` call explained by `explain_denial`), then the card page with the activity feed, the
+**Refused** row and the alerts panel. The owner uploads it with the award report.
+
+| Step | Tx | Ledger |
+|---|---|---|
+| `create_card` (wizard, Freighter) | [`80e1ee04…af44`](https://stellar.expert/explorer/testnet/tx/80e1ee0401d7acb85e9f2cf793082a6d66a0dc10d2699e7e9fb237e70d23af44) | 6 424 828 |
+| `add_merchant GAW3…LOIG` | [`91bd0154…ba40`](https://stellar.expert/explorer/testnet/tx/91bd0154c3f8789d5d4e15c201bcb7bb0c3a54306db6c94f44d96a8d431cba40) | 6 424 829 |
+| fund 1 USDC | [`29a66818…b377`](https://stellar.expert/explorer/testnet/tx/29a66818db7469d8702d3fb0dfc6f56fe7dfc3469f4e69107d9b45bc1d9fb377) | 6 424 835 |
+| `pay` over MCP — x402, 0.001 USDC to the hosted seller (two rehearsal runs) | [`6c56200a…50e2`](https://stellar.expert/explorer/testnet/tx/6c56200a73773c4b19b267fa527f7f3459a3c5d988b3f8224b898ed63fb450e2), [`b8fed23e…1413`](https://stellar.expert/explorer/testnet/tx/b8fed23ec7fe4a32afc7561e71d9d779d02b19f9e8970ee3404e82c325301413) | 6 424 936, 6 424 956 |
+| `pay` over MCP — the run in the video, receipt `0bc776bc…9a05` | [`f69b632c…f438`](https://stellar.expert/explorer/testnet/tx/f69b632c9463279ed58c2db86098cdb53f768380126e32b2266202b6f7cbf438) | 6 425 084 |
+
+Each run also asked for `https://demo.rail402.dev/weather`, refused at the precheck
+(`not_allowlisted`, merchant `GBSV…ELYP`); the refusals are the **Refused** rows of
+`GET /api/cards/CBCJ…IXVB/activity.csv` for the signed-in owner.
 
 ### Owner-side pending
 
