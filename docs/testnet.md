@@ -880,9 +880,39 @@ in production as well: the Resend domain `mooring.live` is verified, the four al
 `MOORING_AUTH_SECRET` are set, and the 5-minute `indexer-tick` workflow runs green with the
 `CRON_SECRET` secret (first green run 2026-12-24, `caughtUp: true`).
 
+### Walkthrough video and the Claude Code MCP run (2026-12-24)
+
+The walkthrough follows [`loom-script.md`](loom-script.md) on a card created for it from the
+web app: `research-agent` = `CBXHE6IOGUVDJEKAHPJGFXRPYSI7H6UFWQE2AYTE5HOSEOWFEXWJ6ULP`, owner
+`GCJJ…KKBD` (Freighter), agent `GCNB…FNKH`, policy 1 USDC / day, 0.25 USDC per transaction,
+expiry 24 Jan 2027, one merchant (`api.mooring.live`, added by URL from the wizard).
+
+| Step | Tx | Ledger |
+|---|---|---|
+| `create_card` (wizard, Freighter) | [`57c9cab6…ba66`](https://stellar.expert/explorer/testnet/tx/57c9cab69072e50b8b9a0a3b6f29dba0b9177e9d677da1f0a8a848317ab5ba66) | 6 424 488 |
+| `add_merchant GAW3…LOIG` | [`b366a169…89dc`](https://stellar.expert/explorer/testnet/tx/b366a16930ec5bbe0d7f7c1256560f09059d12929ae878c886ea3fd93e6689dc) | 6 424 489 |
+| fund 1 USDC | [`bad739f1…540a`](https://stellar.expert/explorer/testnet/tx/bad739f1de1e46a1bfa5280c92d85503b8cfbcf605a5f727a3a0e1ea7bc9540a) | 6 424 493 |
+| `pay` from Claude Code over MCP — x402, 0.001 USDC to the hosted seller | [`9edfd717…0163`](https://stellar.expert/explorer/testnet/tx/9edfd717bcb518142ce8d125e55e5f9c574bda567ba9859b4509664081d20163) | 6 424 512 |
+
+The agent side ran in Claude Code with `@mooring-live/mcp@0.1.0` mounted over stdio
+(`claude -p … --mcp-config … --allowedTools "mcp__mooring__*"`):
+
+- `card_status` reported the label, state, balance 1, remaining budget 1 of 1, cap 0.25, expiry
+  2027-01-23 21:00 UTC and the one allowlisted merchant.
+- `pay https://api.mooring.live/quote` returned HTTP 200 with the quote, 0.001 USDC, the transaction
+  above and receipt `7b0a07f8…ad96`.
+- `pay https://demo.rail402.dev/weather` was refused at the precheck (`not_allowlisted`); the model
+  called `explain_denial`, reported who can fix it, the `/allow` link and `retry: after_owner_action`,
+  and did not retry. The refusal appears as a **Refused** row in the card's activity feed once the
+  owner signs in, and in the CSV (`GET /api/cards/CBXH…6ULP/activity.csv`, public rows for anyone).
+
+The recording itself (1 min 32 s, 1512×752, silent with captions) is assembled from the web app and
+Claude Code frames of that run; the owner uploads it with the award report. One observation for a
+later release: the `card_status` response gives the balance as a bare number, so the model wrote
+"the response doesn't name the currency" — the tool should say USDC.
+
 ### Owner-side pending
 
-- Screenshot of a real alert e-mail (skipped by the owner for now); the Claude Code MCP run and the
-  Loom recording.
+- Screenshot of a real alert e-mail (skipped by the owner for now).
+- Uploading the walkthrough video and linking it here.
 - The upstream PR.
-- An MCP payment against the hosted seller (part of the Loom run).
