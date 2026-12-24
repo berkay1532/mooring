@@ -1,6 +1,6 @@
 # Mooring
 
-[![@mooring-live/x402-client](https://img.shields.io/npm/v/%40mooring-live%2Fx402-client?label=%40mooring-live%2Fx402-client)](https://www.npmjs.com/package/@mooring-live/x402-client) [![@mooring-live/cli](https://img.shields.io/npm/v/%40mooring-live%2Fcli?label=%40mooring-live%2Fcli)](https://www.npmjs.com/package/@mooring-live/cli)
+[![@mooring-live/x402-client](https://img.shields.io/npm/v/%40mooring-live%2Fx402-client?label=%40mooring-live%2Fx402-client)](https://www.npmjs.com/package/@mooring-live/x402-client) [![@mooring-live/cli](https://img.shields.io/npm/v/%40mooring-live%2Fcli?label=%40mooring-live%2Fcli)](https://www.npmjs.com/package/@mooring-live/cli) [![create-mooring-agent](https://img.shields.io/npm/v/create-mooring-agent)](https://www.npmjs.com/package/create-mooring-agent) [![@mooring-live/mcp](https://img.shields.io/npm/v/%40mooring-live%2Fmcp?label=%40mooring-live%2Fmcp)](https://www.npmjs.com/package/@mooring-live/mcp)
 
 **Programmable spending allowances for AI agents on Stellar.**
 

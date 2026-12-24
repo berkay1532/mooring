@@ -841,13 +841,18 @@ is now only `HostError: Error(Auth, InvalidAction)` and the card's own error is 
 Since PR F (#35) `pay()` reads those events for x402 and MPP: such a refusal is a `CardPolicyDenied`
 at stage `simulate`, with the merchant, the amount and a `denied` receipt.
 
+### Published
+
+On 2026-12-24 the owner published, in dependency order, `@mooring-live/x402-client@0.5.0`,
+`@mooring-live/cli@0.5.0`, `create-mooring-agent@0.2.0` and `@mooring-live/mcp@0.1.0` (all `latest`).
+`npx -y @mooring-live/cli@0.5.0 --version` from an empty cache prints `0.5.0`; the registry lists
+`bin.mooring`, `bin.create-mooring-agent` and `bin.mooring-mcp` as `dist/index.js`.
+
 ### Owner-side pending
 
 - Resend account and domain; Vercel env `MOORING_AUTH_SECRET`, `RESEND_API_KEY`, `ALERT_FROM_EMAIL`,
   `NEXT_PUBLIC_APP_URL`.
 - GitHub secret `CRON_SECRET` (5-minute tick workflow).
-- `npm publish`, in order: `@mooring-live/x402-client` 0.5.0 → `@mooring-live/cli` 0.5.0 →
-  `create-mooring-agent` 0.2.0 → `@mooring-live/mcp` 0.1.0.
 - Screenshot of a real alert e-mail; the Claude Code MCP run and the Loom recording.
 - From week 3: seller Vercel project and `api.mooring.live` CNAME, the upstream PR.
 - An MCP payment against the hosted seller.
