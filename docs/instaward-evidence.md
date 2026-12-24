@@ -88,6 +88,6 @@ the pubnet preparation pull request.
 ### Owner-side pending
 
 - Alert e-mail screenshot (alerts are configured in production since 2026-12-24).
-- Uploading the walkthrough video (script: [`loom-script.md`](loom-script.md); run documented in
-  `testnet.md`, "Walkthrough video").
+- Uploading the walkthrough video (3 min 37 s screen recording; script: [`loom-script.md`](loom-script.md);
+  run and hashes in `testnet.md`, "Walkthrough video").
 - Upstream PR ([draft](upstream/)).
