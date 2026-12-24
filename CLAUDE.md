@@ -48,9 +48,9 @@ testnet; mainnet follows an audit. Never describe the web app or the client as a
     with the full history since 2026-09-13 imported; evidence in `docs/testnet.md`.
     W3 Part A (PR #30: MPP charge from a card, guard parity, CLI 0.4.0) and Part B (PR #31: hosted seller
     `apps/seller` on `api.mooring.live`, runbook `docs/seller.md`, directory MPP support) merged 2026-11-28; W3 Part C merged (PR #32: `create-mooring-agent` kit, docs, evidence). W4: MCP server
-    (PR #33) and alerts + CSV (PR #34) merged 2026-12-22, pubnet prep (PR #35: flag, preflight, runbook draft)
-    open/merging; evidence in `docs/testnet.md` "Week 4". Client/CLI 0.5.0, kit 0.2.0 and mcp 0.1.0 not yet
-    published.
+    (PR #33), alerts + CSV (PR #34) and pubnet prep (PR #35: flag, preflight, runbook draft) merged
+    2026-12-22; evidence in `docs/testnet.md` "Week 4". Published on npm 2026-12-24: client/CLI 0.5.0,
+    kit 0.2.0, mcp 0.1.0.
   - **Out of scope:** audit, real mainnet deployment, merchant-side product, recurring billing,
     passkey signer, other chains.
 - Chapter: **Stellar Türkiye** (lead **İrem Koçi**). **testnet-only.** License **Apache-2.0**.
