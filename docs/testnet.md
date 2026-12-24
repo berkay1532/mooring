@@ -532,7 +532,8 @@ Real testnet payments from the week-1 CLI card (`cli card`,
 the production configuration: the production MPP card-charge verifier, the real OZ Channels testnet
 facilitator for x402, `STELLAR_NETWORK=stellar:testnet`, a fresh random `MPP_SECRET_KEY`, and
 `SELLER_PAY_TO=GAW3KSJBGKNWH4LMUQRXBCSAUL4YUAF4LEHMONMDXFBMA3I524NXLOIG`. The hosted
-`api.mooring.live` is not deployed yet; the same run against the hosted URL follows once it is live.
+`api.mooring.live` went live on 2026-12-24; the same two payments against it are under "Hosted seller
+live" in the week-4 section.
 
 | Step | Tx | Ledger | Result |
 |---|---|---|---|
@@ -848,11 +849,40 @@ On 2026-12-24 the owner published, in dependency order, `@mooring-live/x402-clie
 `npx -y @mooring-live/cli@0.5.0 --version` from an empty cache prints `0.5.0`; the registry lists
 `bin.mooring`, `bin.create-mooring-agent` and `bin.mooring-mcp` as `dist/index.js`.
 
+### Hosted seller live on `api.mooring.live` (2026-12-24)
+
+The owner created the Vercel project for `apps/seller` (root directory `apps/seller`, "Other"
+preset, Node 22, the three variables from [`seller.md`](seller.md)) and the `api` CNAME. The first
+deployment answered nothing: every request hung until the function timed out, because Vercel's
+Node.js runtime passes a web `Request` only to a default export with a `fetch` method (or to named
+HTTP-method exports), and the plain function from `hono/vercel` was invoked as `(req, res)` with its
+`Response` never written. PR #37 exports `{ fetch }` instead. After it:
+
+```
+GET https://api.mooring.live/health     → 200 {"ok":true}
+GET https://api.mooring.live/quote      → 402, PAYMENT-REQUIRED header
+GET https://api.mooring.live/quote/mpp  → 402, WWW-Authenticate: Payment …
+```
+
+The `cli card` had expired on 2026-12-23 (30 days after creation), so its owner first extended the
+policy to 2027-03-24, then the card paid the hosted seller over both protocols with the published
+CLI 0.5.0 (`mooring pay <url> --card CBI3…V7RY --json`, agent `GASY…KRRR`):
+
+| Step | Tx | Ledger | Fee (stroops) | Paid by |
+|---|---|---|---|---|
+| `set_policy` (expiry → 2027-03-24, rest unchanged) | [`c9395592…10cd`](https://stellar.expert/explorer/testnet/tx/c93955922ea8b1a58ab09abd4cc6e4e8279f4219c99204fc510c7d7ca6f110cd) | 6 420 799 | 4 819 | owner `GBXK…TGIR` |
+| `mooring pay https://api.mooring.live/quote` — x402, 0.001 USDC | [`152dffda…8774`](https://stellar.expert/explorer/testnet/tx/152dffdaa3f85a34a491060fba45474673b5aa809afdd42d8733ec39b03e8774) | 6 420 804 | 21 549 | OZ Channels fee bump `GA6T…H7TL` |
+| `mooring pay https://api.mooring.live/quote/mpp` — MPP charge, 0.001 USDC | [`9fa7ad95…3c25`](https://stellar.expert/explorer/testnet/tx/9fa7ad959c8f7fcf972a5b2286295c0f28d8cae628900e2b5a6ffcab21a73c25) | 6 420 806 | 12 040 | agent `GASY…KRRR` |
+
+Both receipts are `settled`; the app's activity feed for the card lists the two payments and the
+`policy_changed` row within a minute (`GET /api/cards/CBI3…V7RY/activity`). Alerts are configured
+in production as well: the Resend domain `mooring.live` is verified, the four alert variables and
+`MOORING_AUTH_SECRET` are set, and the 5-minute `indexer-tick` workflow runs green with the
+`CRON_SECRET` secret (first green run 2026-12-24, `caughtUp: true`).
+
 ### Owner-side pending
 
-- Resend account and domain; Vercel env `MOORING_AUTH_SECRET`, `RESEND_API_KEY`, `ALERT_FROM_EMAIL`,
-  `NEXT_PUBLIC_APP_URL`.
-- GitHub secret `CRON_SECRET` (5-minute tick workflow).
-- Screenshot of a real alert e-mail; the Claude Code MCP run and the Loom recording.
-- From week 3: seller Vercel project and `api.mooring.live` CNAME, the upstream PR.
-- An MCP payment against the hosted seller.
+- Screenshot of a real alert e-mail (skipped by the owner for now); the Claude Code MCP run and the
+  Loom recording.
+- The upstream PR.
+- An MCP payment against the hosted seller (part of the Loom run).
