@@ -776,8 +776,9 @@ appear twice each: the history import and the RPC path had stored them under two
 (#35) the activity feed and the CSV list such an event once, and the import no longer inserts an
 event the RPC path has stored. The stored rows were not deleted.
 
-**E-mail channel:** not exercised. No Resend key was configured for this run; a real alert e-mail is
-owner-side pending.
+**E-mail channel:** not exercised in this run (no Resend key was configured for it). The channel has
+been configured in production since 2026-12-24; the owner decided on 2026-12-25 not to add an e-mail
+screenshot to the evidence.
 
 ### Pubnet preflight
 
@@ -950,5 +951,6 @@ Each run also asked for `https://demo.rail402.dev/weather`, refused at the prech
 
 ### Owner-side pending
 
-- Screenshot of a real alert e-mail (skipped by the owner for now).
+- No alert e-mail screenshot is included: the owner decided on 2026-12-25 that none is needed (the
+  channel is configured in production since 2026-12-24).
 - The upstream PR is open: [stellar/stellar-mpp-sdk#115](https://github.com/stellar/stellar-mpp-sdk/pull/115) (2026-12-25), awaiting review.
