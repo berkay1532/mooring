@@ -917,7 +917,7 @@ flow on a second card created for the camera, `research-agent-2` =
 above, expiry 23 Jan 2027 21:28 UTC, one merchant `api.mooring.live`). It shows the wizard up to the
 confirmation step, the Claude Code session over MCP (`card_status`, a paid `quote`, the refused
 `weather` call explained by `explain_denial`), then the card page with the activity feed, the
-**Refused** row and the alerts panel. The owner uploads it with the award report.
+**Refused** row and the alerts panel. Published on 2026-12-25: <https://youtu.be/m0G4jo2sEiQ> (unlisted).
 
 | Step | Tx | Ledger |
 |---|---|---|
@@ -934,5 +934,4 @@ Each run also asked for `https://demo.rail402.dev/weather`, refused at the prech
 ### Owner-side pending
 
 - Screenshot of a real alert e-mail (skipped by the owner for now).
-- Uploading the walkthrough video and linking it here.
 - The upstream PR.

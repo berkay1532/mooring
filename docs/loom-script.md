@@ -1,5 +1,8 @@
 # Loom script — Mooring, second month (3 minutes)
 
+> Recorded 2026-12-25: <https://youtu.be/m0G4jo2sEiQ> (3 min 37 s; the run and its hashes are in
+> [`testnet.md`](testnet.md), "Walkthrough video").
+
 Record at 1080p with the browser on the left half and a terminal on the right. Testnet throughout. The
 card is a fresh one created in the app during the recording.
 
