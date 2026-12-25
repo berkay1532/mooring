@@ -829,9 +829,26 @@ Consequences:
    payment, or the owner extending the entries beforehand (`stellar contract extend`).
 2. This is not an idle-card-only problem. About every 30 days the shared code entry, and each card's
    instance, drops below the threshold, and the first call after that pays the extension; a call made
-   earlier extends nothing. An extension to 30 days covers more ledgers than this restore did and has
-   not been measured.
+   earlier extends nothing. The cost of a long extension is measured below.
 3. A new or restored entry starts with ≈7 days, so a card not called in that window's last day can be archived (earlier calls extend nothing).
+
+**Measured: a 90-day owner-side extension (2026-12-25).** With the `cli card`'s instance and the
+shared code at 61 482 ledgers (≈3.6 days) left, the card's owner `GBXK…TGIR` extended three entries to
+1 555 200 ledgers (90 days) with `stellar contract extend --ledgers-to-extend 1555200`. The third
+entry is the card's USDC balance inside the token contract (key `["Balance", <card address>]`,
+persistent), which the SAC itself extends on every transfer and which stood at ≈29 days; it is
+extended with `--id <USDC SAC> --key-xdr <that key> --durability persistent`. Read from the RPC meta:
+
+| Entry | Tx | Charged | Of which rent |
+|---|---|---|---|
+| card instance | [`55f48bf7…3f11`](https://stellar.expert/explorer/testnet/tx/55f48bf7c05a2b7598a5a71313e59355f4f141a9e59b0b1164a661b2f0d63f11) | 986 972 stroops (≈0.099 XLM) | 985 754 |
+| shared card code | [`aca3c529…d13d`](https://stellar.expert/explorer/testnet/tx/aca3c52918d237ce48e448ceeb83e03d5ece1e6268c2e0a1ad459b96a0d7d13d) | 320 543 789 stroops (≈32.05 XLM) | 320 542 596 |
+| USDC balance entry | [`59234eaa…83ab`](https://stellar.expert/explorer/testnet/tx/59234eaa1ef5d301e073ce5b6f56b77dc3bb1edf99031a4f77f3bf47583983ab) | 191 869 stroops (≈0.019 XLM) | 190 511 |
+
+All three now live until ledger ≈7 990 29x. The code entry is the cost: ≈32 XLM for 90 days at
+testnet rent prices, once for every card that shares it; an instance is ≈0.1 XLM and a balance entry
+≈0.02 XLM for the same period. Mainnet prices differ; the figures are an order of magnitude for the
+TTL job in the [mainnet runbook](mainnet-runbook.md).
 
 Preflight shows the number before paying. Planned for v2, after the audit: keep the code entry alive
 from one operator-paid maintenance call and shorten the per-card extension, so that no payment carries

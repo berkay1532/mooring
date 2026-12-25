@@ -197,7 +197,14 @@ either is charged to the transaction that causes it:
 
 An x402 payment cannot carry this rent, because the facilitator sponsors the fee and refuses it. An
 agent-paid MPP payment can. The owner can also extend both entries with `stellar contract extend`
-before they run out ([Monitoring](#9-monitoring)).
+before they run out ([Monitoring](#9-monitoring)). A third entry matters for a funded card: its USDC
+balance inside the token contract (persistent, key `["Balance", <card address>]`). The SAC extends it
+on every transfer, so an active card keeps it alive, but an idle card's balance entry can be archived
+too; it is extended with `--id <USDC SAC> --key-xdr <key> --durability persistent`.
+
+Measured on testnet on 2026-12-25 (`testnet.md`, "Measured: a 90-day owner-side extension"): a
+90-day extension cost ≈32 XLM for the shared code entry, ≈0.1 XLM for one card instance and
+≈0.02 XLM for one balance entry, almost all of it rent. The code entry is paid once for all cards.
 
 Observed on testnet on 2026-12-22, on a card idle since 2026-11-28: the x402 payment was refused.
 One agent-paid MPP payment
