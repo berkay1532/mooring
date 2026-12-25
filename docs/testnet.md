@@ -934,4 +934,4 @@ Each run also asked for `https://demo.rail402.dev/weather`, refused at the prech
 ### Owner-side pending
 
 - Screenshot of a real alert e-mail (skipped by the owner for now).
-- The upstream PR.
+- The upstream PR is open: [stellar/stellar-mpp-sdk#115](https://github.com/stellar/stellar-mpp-sdk/pull/115) (2026-12-25), awaiting review.
