@@ -450,8 +450,8 @@ CLI prints the friendbot link and exits 1).
 and refuse a contract account even in pull mode. Mooring's hosted seller (`api.mooring.live`,
 [`docs/seller.md`](seller.md)) does not depend on `@stellar/mpp` and carries no patch: it has its own
 card-aware verifier on `mppx` that follows the same approach (a `C…` payer is accepted and its
-authorization is validated by the enforcing simulation). The same change to `@stellar/mpp` is prepared as an
-upstream pull request to `stellar/stellar-mpp-sdk`; see
+authorization is validated by the enforcing simulation). The same change to `@stellar/mpp` is proposed upstream as
+[stellar/stellar-mpp-sdk#115](https://github.com/stellar/stellar-mpp-sdk/pull/115); see
 [`docs/upstream/stellar-mpp-sdk-contract-payers.md`](upstream/stellar-mpp-sdk-contract-payers.md).
 Until it lands, an MPP seller built on the stock server will refuse a card.
 

@@ -81,11 +81,11 @@ the pubnet preparation pull request.
 | D2(a) indexer v1 | #28 (live 2026-11-26) | [`indexer.md`](indexer.md) | "Indexer v1 live on app.mooring.live" ([screenshot](screenshots/22-activity-feed.jpg)) | see that section | Delivered |
 | D2(b) `mooring create` | #27 | [CLI README](../packages/cli/README.md) | "`mooring create` — CLI cards at the app's salt" | [`ca2a7f2d…ba95`](https://stellar.expert/explorer/testnet/tx/ca2a7f2d27c256027258cecd46cea644c75da890c6847435365202be04a7ba95) | Delivered |
 | D2(c) alerts + CSV export | #34 (merged 2026-12-22) | [`alerts.md`](alerts.md) | "Week 4": Alerts (local app, production indexer database) | [`03696f9d…7be7`](https://stellar.expert/explorer/testnet/tx/03696f9df6ce41de54e75e82c83befcd3aa1511d43b2d0172c59d207f7b77be7) (threshold alert) | Delivered (webhook, CSV); production configured 2026-12-24 (Resend domain, Vercel env, `CRON_SECRET`, tick workflow green); owner-side pending: alert e-mail screenshot |
-| D3(a) MPP charge behind `pay()` | #30 | [`x402-integration.md`](x402-integration.md) | "Week 3": Settlements | [`16440133…cae4`](https://stellar.expert/explorer/testnet/tx/164401337afbf1d85558fef5230a2729f95e74be26675369861e9457ba8bcae4) | Delivered; client/CLI 0.5.0 on npm (2026-12-24); owner-side pending: upstream PR |
+| D3(a) MPP charge behind `pay()` | #30 | [`x402-integration.md`](x402-integration.md) | "Week 3": Settlements | [`16440133…cae4`](https://stellar.expert/explorer/testnet/tx/164401337afbf1d85558fef5230a2729f95e74be26675369861e9457ba8bcae4) | Delivered; client/CLI 0.5.0 on npm (2026-12-24); upstream PR [stellar/stellar-mpp-sdk#115](https://github.com/stellar/stellar-mpp-sdk/pull/115) opened 2026-12-25 |
 | D3(b) guard parity | #30 | [`x402-integration.md`](x402-integration.md) | "Week 3": Guard rails, Receipt ledger | none (refused before signing) | Delivered |
 | D3(c) pubnet flag, preflight, runbook | PR F (#35) | [`mainnet-runbook.md`](mainnet-runbook.md) (draft) | "Week 4": Pubnet preflight, Finding | simulation only | Delivered in PR F (#35), with the `fee_ceiling` explanation, simulate-stage refusals read from the diagnostic events, and an activity feed and CSV that list each event once; no mainnet deployment (out of scope) |
 
 ### Owner-side pending
 
 - Alert e-mail screenshot (alerts are configured in production since 2026-12-24).
-- Upstream PR ([draft](upstream/)).
+- Upstream PR: opened as [stellar/stellar-mpp-sdk#115](https://github.com/stellar/stellar-mpp-sdk/pull/115) on 2026-12-25, awaiting review ([notes](upstream/)).

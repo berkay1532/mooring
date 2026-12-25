@@ -12,22 +12,17 @@ and body below go into the upstream pull request.
 
 - **Fork:** https://github.com/berkay1532/stellar-mpp-sdk
 - **Branch:** https://github.com/berkay1532/stellar-mpp-sdk/tree/contract-payers-pull-mode
-- **Base:** `stellar/stellar-mpp-sdk` `main` at `95815ac` ("fix: bump stellar-sdk to 17.4.0 for Protocol 30 (#102)")
+- **Base:** `stellar/stellar-mpp-sdk` `main`; the branch was started at `95815ac` ("fix: bump stellar-sdk to 17.4.0 for Protocol 30 (#102)") and `main` at `59a6c8d` (#97) was merged into it on 2026-12-25 (one CHANGELOG conflict, resolved by keeping both entries)
 - **Commits:**
   - `f267db692e777b1d111be5f0d5c3b99f83e0f071`: charge/server: accept contract (custom account) payers in pull mode
-  - `39444d9445bc98c5c803435d01a96da9fb5a904b` (HEAD): charge/server: skip the off-chain signature check only for the payer's own contract entry
-- **Open the pull request (owner):**
-  https://github.com/stellar/stellar-mpp-sdk/compare/main...berkay1532:stellar-mpp-sdk:contract-payers-pull-mode?expand=1
+  - `39444d9445bc98c5c803435d01a96da9fb5a904b`: charge/server: skip the off-chain signature check only for the payer's own contract entry
+  - `add7101`: merge of upstream `main` at `59a6c8d`
+  - `baa3155` (HEAD): changelog: link #115
+- **Pull request:** [stellar/stellar-mpp-sdk#115](https://github.com/stellar/stellar-mpp-sdk/pull/115), opened 2026-12-25.
 
-Status: the branch is pushed. The pull request is not open yet. The owner opens it from the compare
-URL above with the title and body below.
-
-Before opening:
-
-- Fill in the "Testnet evidence" line of the PR body.
-- Once the PR number exists, add a commit to the branch that appends the
-  `[#NNN](https://github.com/stellar/stellar-mpp-sdk/pull/NNN)` link to the CHANGELOG entry's lead
-  line, as upstream does for other entries.
+Status: **open**, awaiting upstream review. On the merged branch: `pnpm run format:check`, `lint`,
+`check:types` and `build` clean; `pnpm test -- --run` 33 files / 821 tests; the charge server suite
+172 tests.
 
 ## PR title
 
@@ -102,15 +97,15 @@ New unit tests in `sdk/src/charge/server/Charge.test.ts`, written in the existin
 The new pull-mode tests fail without the change. The push-mode tests pass both before and after,
 which shows push mode is unchanged.
 
-Local run on Node 25.1 / pnpm 10.33.0:
+Local run on Node 25.1 / pnpm 10.33.0, after merging `main` at `59a6c8d` (#97) into the branch:
 
 - `pnpm run format:check`: all files use Prettier code style
 - `pnpm run lint`: clean
 - `pnpm run check:types`: clean
-- `pnpm test -- --run`: 32 files, 590 tests passed
+- `pnpm test -- --run`: 33 files, 821 tests passed
 - `pnpm run build`: clean
 
-The existing `G…` pull-mode and sponsored-path tests all still pass (160 tests in the charge
+The existing `G…` pull-mode and sponsored-path tests all still pass (172 tests in the charge
 server suite).
 
 Not run: `pnpm audit` (no dependency changes), `/e2e-check` and `test:integration`, which need live
@@ -125,8 +120,8 @@ A `CHANGELOG.md` entry is added under `[Unreleased] › Added`.
 
 ```
 pnpm install --frozen-lockfile
-npx vitest run sdk/src/charge/server/Charge.test.ts   # Test Files 1 passed (1) · Tests 160 passed (160)
+npx vitest run sdk/src/charge/server/Charge.test.ts   # Test Files 1 passed (1) · Tests 172 passed (172)
 pnpm run format:check && pnpm run lint && pnpm run check:types
-pnpm test -- --run                                     # Test Files 32 passed (32) · Tests 590 passed (590)
+pnpm test -- --run                                     # Test Files 33 passed (33) · Tests 821 passed (821)
 pnpm run build
 ```

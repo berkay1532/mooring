@@ -14,7 +14,8 @@ including a denial).
 
 Why a custom MPP verifier: stock `@stellar/mpp` servers reject contract payers, and a Mooring card
 is a Soroban custom account (`C...`). This seller therefore carries a card-aware charge verifier
-(`apps/seller/src/mpp-card-charge.ts`). An upstream PR to the SDK is being prepared; see
+(`apps/seller/src/mpp-card-charge.ts`). The same change is proposed upstream as
+[stellar/stellar-mpp-sdk#115](https://github.com/stellar/stellar-mpp-sdk/pull/115); see
 [`docs/upstream/stellar-mpp-sdk-contract-payers.md`](upstream/stellar-mpp-sdk-contract-payers.md)
 (added with PR C).
 
